@@ -17,7 +17,12 @@ export const createCorporation = async (
   data: CreateCorporationInput
 ) => {
   return await prisma.corporation.create({
-    data,
+    data: {
+      name: data.name,
+      email: data.email ?? null,
+      phone: data.phone ?? null,
+      address: data.address ?? null,
+    },
   });
 };
 
@@ -53,7 +58,12 @@ export const updateCorporation = async (
 ) => {
   return await prisma.corporation.update({
     where: { id },
-    data,
+    data: {
+      ...(data.name !== undefined && { name: data.name }),
+      ...(data.email !== undefined && { email: data.email }),
+      ...(data.phone !== undefined && { phone: data.phone }),
+      ...(data.address !== undefined && { address: data.address }),
+    },
   });
 };
 
@@ -78,8 +88,8 @@ export const createBranch = async (
     data: {
       name: data.name,
       code: data.code,
-      address: data.address,
-      phone: data.phone,
+      address: data.address ?? null,
+      phone: data.phone ?? null,
       corporationId: data.corporationId,
     },
   });
@@ -116,7 +126,13 @@ export const updateBranch = async (
 ) => {
   return await prisma.branch.update({
     where: { id },
-    data,
+    data: {
+      ...(data.name !== undefined && { name: data.name }),
+      ...(data.code !== undefined && { code: data.code }),
+      ...(data.address !== undefined && { address: data.address }),
+      ...(data.phone !== undefined && { phone: data.phone }),
+      ...(data.isActive !== undefined && { isActive: data.isActive }),
+    },
   });
 };
 
