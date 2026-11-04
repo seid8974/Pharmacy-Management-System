@@ -4,6 +4,7 @@ import cors from "cors";
 import corporationRoutes from "./routes/corporation.routes";
 import userRoutes from "./routes/user.routes";
 import roleRoutes from "./routes/role.routes";
+import medicineCategoryRoutes from "./routes/medicineCategory.routes";
 
 dotenv.config();
 
@@ -21,6 +22,7 @@ app.use(express.urlencoded({ extended: true }));
 app.use("/api/corporations", corporationRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/roles", roleRoutes);
+app.use("/api/medicine-categories", medicineCategoryRoutes);
 
 // test route
 app.get("/", (req, res) => {
