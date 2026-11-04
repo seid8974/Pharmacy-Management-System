@@ -42,7 +42,7 @@ export const updateUserSchema = z.object({
 
   phone: z.string().optional(),
 
-  branchId: z.string().uuid().nullable().optional(),
+  branchId: z.uuid().nullable().optional(),
 
   status: z.enum(["ACTIVE", "INACTIVE", "SUSPENDED"]).optional(),
 });
@@ -52,7 +52,7 @@ export const updateUserSchema = z.object({
 // ==========================================
 
 export const assignRoleSchema = z.object({
-  roleId: z.string().uuid("Invalid role ID"),
+  roleId: z.uuid("Invalid role ID"),
 });
 
 // ==========================================

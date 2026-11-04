@@ -3,6 +3,7 @@ import dotenv from "dotenv";
 import cors from "cors";
 import corporationRoutes from "./routes/corporation.routes";
 import userRoutes from "./routes/user.routes";
+import roleRoutes from "./routes/role.routes";
 
 dotenv.config();
 
@@ -19,6 +20,7 @@ app.use(express.urlencoded({ extended: true }));
 // API Routes
 app.use("/api/corporations", corporationRoutes);
 app.use("/api/users", userRoutes);
+app.use("/api/roles", roleRoutes);
 
 // test route
 app.get("/", (req, res) => {

@@ -12,7 +12,6 @@ export const createCorporationSchema = z.object({
     .max(100),
 
   email: z
-    .string()
     .email("Please provide a valid email address")
     .optional(),
 
@@ -43,7 +42,7 @@ export const createBranchSchema = z.object({
 
   phone: z.string().optional(),
 
-  corporationId: z.string().uuid(
+  corporationId: z.uuid(
     "Invalid corporation ID"
   ),
 });

@@ -13,7 +13,6 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-
 enum UserStatus {
   ACTIVE
   INACTIVE
@@ -29,47 +28,52 @@ model Corporation {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  branches  Branch[]
-  users     User[]
+  branches Branch[]
+  users    User[]
+
+  medicineCategories MedicineCategory[]
+  medicines          Medicine[]
 }
 
 model Branch {
-  id            String   @id @default(uuid())
-  name          String
-  code          String
-  address       String?
-  phone         String?
-  isActive      Boolean  @default(true)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id        String   @id @default(uuid())
+  name      String
+  code      String
+  address   String?
+  phone     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   corporationId String
   corporation   Corporation @relation(fields: [corporationId], references: [id], onDelete: Restrict)
 
-  users         User[]
+  users User[]
+
+  inventory Inventory[]
 
   @@unique([corporationId, code])
   @@index([corporationId])
 }
 
 model User {
-  id             String     @id @default(uuid())
-  firstName      String
-  lastName       String
-  email          String     @unique
-  password       String
-  phone          String?
-  status         UserStatus @default(ACTIVE)
-  createdAt      DateTime   @default(now())
-  updatedAt      DateTime   @updatedAt
+  id        String     @id @default(uuid())
+  firstName String
+  lastName  String
+  email     String     @unique
+  password  String
+  phone     String?
+  status    UserStatus @default(ACTIVE)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
 
-  corporationId  String
-  corporation    Corporation @relation(fields: [corporationId], references: [id], onDelete: Restrict)
+  corporationId String
+  corporation   Corporation @relation(fields: [corporationId], references: [id], onDelete: Restrict)
 
-  branchId       String?
-  branch         Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  branchId String?
+  branch   Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
 
-  userRoles      UserRole[]
+  userRoles UserRole[]
 
   @@index([corporationId])
   @@index([branchId])
@@ -86,21 +90,21 @@ model Role {
 }
 
 model Permission {
-  id          String   @id @default(uuid())
-  name        String   @unique
+  id          String  @id @default(uuid())
+  name        String  @unique
   description String?
 
-  roles       RolePermission[]
+  roles RolePermission[]
 }
 
 model UserRole {
-  id     String @id @default(uuid())
+  id String @id @default(uuid())
 
   userId String
   roleId String
 
-  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role   Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
 
   @@unique([userId, roleId])
   @@index([userId])
@@ -108,13 +112,85 @@ model UserRole {
 }
 
 model RolePermission {
-  id           String @id @default(uuid())
+  id String @id @default(uuid())
 
   roleId       String
   permissionId String
 
-  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
 
   @@unique([roleId, permissionId])
 }
+
+model MedicineCategory {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  corporationId String
+  corporation   Corporation @relation(fields: [corporationId], references: [id], onDelete: Restrict)
+
+  medicines Medicine[]
+
+  @@unique([corporationId, name])
+  @@index([corporationId])
+}
+
+model Medicine {
+  id           String  @id @default(uuid())
+  sku          String
+  barcode      String?
+  genericName  String
+  brandName    String
+  strength     String
+  dosageForm   String
+  manufacturer String?
+  description  String?
+
+  price     Decimal  @db.Decimal(10, 2)
+  costPrice Decimal? @db.Decimal(10, 2)
+
+  packSize          String?
+  storageConditions String?
+
+  prescriptionRequired Boolean @default(false)
+  isActive             Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  inventory Inventory[]
+
+  corporationId String
+  corporation   Corporation @relation(fields: [corporationId], references: [id], onDelete: Restrict)
+
+  categoryId String
+  category   MedicineCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@unique([corporationId, sku])
+  @@unique([corporationId, barcode])
+  @@index([corporationId])
+  @@index([categoryId])
+  @@index([genericName])
+}
+
+model Inventory {
+  id            String   @id @default(uuid())
+  stockQuantity Int      @default(0)
+  minimumStock  Int      @default(0)
+  updatedAt     DateTime @updatedAt
+
+  branchId String
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  medicineId String
+  medicine   Medicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+
+  @@unique([branchId, medicineId])
+  @@index([branchId])
+  @@index([medicineId])
+}
+
