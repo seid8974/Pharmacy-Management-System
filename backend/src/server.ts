@@ -1,22 +1,35 @@
+import "dotenv/config";
 import express from "express";
-import dotenv from "dotenv";
 import cors from "cors";
+import { toNodeHandler } from "better-auth/node";
+import { auth } from "./lib/auth";
+
+import { authenticate } from "./middlewares/auth.middleware";
+import { requireRoles } from "./middlewares/role.middleware";
+import { requirePermissions } from "./middlewares/permission.middleware";
+
 import corporationRoutes from "./routes/corporation.routes";
 import userRoutes from "./routes/user.routes";
 import roleRoutes from "./routes/role.routes";
 import medicineCategoryRoutes from "./routes/medicineCategory.routes";
 
-dotenv.config();
-
 const app = express();
+const PORT = process.env.PORT || 5000;
 
-// Middleware
-app.use(cors());
+// CORS Configuration
+app.use(
+  cors({
+    origin: process.env.BASE_URL || "http://localhost:5173",
+    credentials: true,
+  }),
+);
+
+// Better Auth middleware for authentication (handles routes)
+app.all("/api/auth/*any", toNodeHandler(auth));
 
 // body parser middleware
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-
 
 // API Routes
 app.use("/api/corporations", corporationRoutes);
@@ -31,8 +44,50 @@ app.get("/", (req, res) => {
   });
 });
 
-const PORT = process.env.PORT || 5000;
+app.get("/api/protected", authenticate, (req, res) => {
+  res.json({
+    message: "Authenticated successfully!",
+    user: {
+      id: req.authSession?.user.id,
+      email: req.authSession?.user.email,
+      corporationId: req.authSession?.user.corporationId,
+      branchId: req.authSession?.user.branchId,
+      status: req.authSession?.user.status,
+    },
+  });
+});
 
+// Authentication test
+app.get("/api/protected", authenticate, (req, res) => {
+  res.json({
+    message: "Authenticated successfully!",
+    user: req.authSession?.user,
+  });
+});
+
+// Role authorization test
+app.get(
+  "/api/test-admin",
+  authenticate,
+  requireRoles("HQ_ADMIN"),
+  (req, res) => {
+    res.json({
+      message: "HQ_ADMIN access granted!",
+    });
+  }
+);
+
+// Permission authorization test
+app.get(
+  "/api/test-medicine",
+  authenticate,
+  requirePermissions("VIEW_MEDICINES"),
+  (req, res) => {
+    res.json({
+      message: "Medicine read permission granted!",
+    });
+  }
+);
 
 // Start the server
 app.listen(PORT, () => {
