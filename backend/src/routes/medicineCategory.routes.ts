@@ -16,7 +16,7 @@ const router = Router();
 // Apply authentication middleware to all routes in this router
 router.use(authenticate);
 
-//
+// Define routes for medicine category management with appropriate permission checks
 router.post("/", requirePermissions("MANAGE_MEDICINES"), createCategory);
 router.get("/", requirePermissions("VIEW_MEDICINES"), getAllCategories);
 router.get(
