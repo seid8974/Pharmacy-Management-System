@@ -272,15 +272,17 @@ model Branch {
 }
 
 model User {
-  id        String     @id @default(uuid())
-  firstName String
-  lastName  String
-  email     String     @unique
-  password  String
-  phone     String?
-  status    UserStatus @default(ACTIVE)
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
+  id            String     @id @default(uuid())
+  name          String
+  firstName     String
+  lastName      String
+  email         String     @unique
+  emailVerified Boolean    @default(false)
+  image         String?
+  phone         String?
+  status        UserStatus @default(ACTIVE)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
 
   corporationId String
   corporation   Corporation @relation(fields: [corporationId], references: [id], onDelete: Restrict)
@@ -288,18 +290,19 @@ model User {
   branchId String?
   branch   Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
 
-  userRoles UserRole[]
+  // Better Auth relations
+  sessions Session[]
+  accounts Account[]
 
-  sales Sale[]
-
+  // Keep your existing application relations
+  userRoles             UserRole[]
+  sales                 Sale[]
   recordedPrescriptions Prescription[] @relation("PrescriptionRecordedBy")
   notifications         Notification[]
-
-  auditLogs        AuditLog[] @relation("UserAuditLogs")
-  recordedExpenses Expense[]  @relation("ExpenseRecordedBy")
-
-  openedCashSessions CashSession[] @relation("CashSessionOpenedBy")
-  closedCashSessions CashSession[] @relation("CashSessionClosedBy")
+  auditLogs             AuditLog[]     @relation("UserAuditLogs")
+  recordedExpenses      Expense[]      @relation("ExpenseRecordedBy")
+  openedCashSessions    CashSession[]  @relation("CashSessionOpenedBy")
+  closedCashSessions    CashSession[]  @relation("CashSessionClosedBy")
 
   @@index([corporationId])
   @@index([branchId])
@@ -1271,4 +1274,49 @@ model AuditLog {
   @@index([entity, entityId])
   @@index([action])
   @@index([createdAt])
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  expiresAt DateTime
+  token     String   @unique
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id @default(uuid())
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id @default(uuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
 }
