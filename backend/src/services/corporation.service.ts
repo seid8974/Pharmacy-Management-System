@@ -1,4 +1,3 @@
-
 import prisma from "../config/prisma";
 
 import {
@@ -13,9 +12,7 @@ import {
 // ==========================================
 
 // Create a new corporation
-export const createCorporation = async (
-  data: CreateCorporationInput
-) => {
+export const createCorporation = async (data: CreateCorporationInput) => {
   return await prisma.corporation.create({
     data: {
       name: data.name,
@@ -27,8 +24,9 @@ export const createCorporation = async (
 };
 
 // Get all corporations
-export const getAllCorporations = async () => {
+export const getAllCorporations = async (corporationId: string) => {
   return await prisma.corporation.findMany({
+    where: { id: corporationId },
     include: {
       branches: true,
     },
@@ -39,11 +37,13 @@ export const getAllCorporations = async () => {
 };
 
 // Get corporation by ID
-export const getCorporationById = async (
-  id: string
-) => {
+export const getCorporationById = async (id: string, corporationId: string) => {
+  if (id !== corporationId) {
+    return null;
+  }
+
   return await prisma.corporation.findUnique({
-    where: { id },
+    where: { id: corporationId },
     include: {
       branches: true,
       users: true,
@@ -54,10 +54,26 @@ export const getCorporationById = async (
 // Update corporation
 export const updateCorporation = async (
   id: string,
-  data: UpdateCorporationInput
+  data: UpdateCorporationInput,
+  corporationId: string,
 ) => {
-  return await prisma.corporation.update({
-    where: { id },
+  // Ensure the requested corporation belongs to the logged-in user
+  if (id !== corporationId) {
+    throw new Error("Corporation not found");
+  }
+
+  const existing = await prisma.corporation.findFirst({
+    where: {
+      id: corporationId,
+    },
+  });
+
+  if (!existing) {
+    throw new Error("Corporation not found");
+  }
+
+  return prisma.corporation.update({
+    where: { id: corporationId },
     data: {
       ...(data.name !== undefined && { name: data.name }),
       ...(data.email !== undefined && { email: data.email }),
@@ -68,9 +84,7 @@ export const updateCorporation = async (
 };
 
 // Delete corporation
-export const deleteCorporation = async (
-  id: string
-) => {
+export const deleteCorporation = async (id: string) => {
   return await prisma.corporation.delete({
     where: { id },
   });
@@ -82,23 +96,30 @@ export const deleteCorporation = async (
 
 // Create a branch
 export const createBranch = async (
-  data: CreateBranchInput
+  data: CreateBranchInput,
+  corporationId: string,
 ) => {
+  const corporation = await prisma.corporation.findUnique({
+    where: { id: corporationId },
+  });
+
+  if (!corporation) {
+    throw new Error("Corporation not found");
+  }
+
   return await prisma.branch.create({
     data: {
       name: data.name,
       code: data.code,
       address: data.address ?? null,
       phone: data.phone ?? null,
-      corporationId: data.corporationId,
+      corporationId,
     },
   });
 };
 
 // Get all branches of a corporation
-export const getBranchesByCorporation = async (
-  corporationId: string
-) => {
+export const getBranchesByCorporation = async (corporationId: string) => {
   return await prisma.branch.findMany({
     where: { corporationId },
     orderBy: {
@@ -108,11 +129,9 @@ export const getBranchesByCorporation = async (
 };
 
 // Get branch by ID
-export const getBranchById = async (
-  id: string
-) => {
+export const getBranchById = async (id: string, corporationId: string) => {
   return await prisma.branch.findUnique({
-    where: { id },
+    where: { id, corporationId },
     include: {
       corporation: true,
     },
@@ -122,8 +141,20 @@ export const getBranchById = async (
 // Update branch
 export const updateBranch = async (
   id: string,
-  data: UpdateBranchInput
+  data: UpdateBranchInput,
+  corporationId: string,
 ) => {
+  const existing = await prisma.branch.findFirst({
+    where: {
+      id,
+      corporationId,
+    },
+  });
+
+  if (!existing) {
+    throw new Error("Branch not found");
+  }
+
   return await prisma.branch.update({
     where: { id },
     data: {
@@ -139,8 +170,20 @@ export const updateBranch = async (
 // Activate or deactivate a branch
 export const updateBranchStatus = async (
   id: string,
-  isActive: boolean
+  isActive: boolean,
+  corporationId: string,
 ) => {
+  const existing = await prisma.branch.findFirst({
+    where: {
+      id,
+      corporationId,
+    },
+  });
+
+  if (!existing) {
+    throw new Error("Branch not found");
+  }
+
   return await prisma.branch.update({
     where: { id },
     data: { isActive },

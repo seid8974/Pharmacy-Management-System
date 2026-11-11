@@ -1,43 +1,45 @@
-
 import { Router } from "express";
 
 import * as corporationController from "../controllers/corporation.controller";
 
+import { authenticate } from "../middlewares/auth.middleware";
+import { requirePermissions } from "../middlewares/permission.middleware";
+
 const router = Router();
+
+// All endpoints require an authenticated session.
+router.use(authenticate);
 
 // ==========================================
 // CORPORATION ROUTES
 // ==========================================
 
 // Create corporation
-router.post(
-  "/",
-  corporationController.createCorporation
-);
+router.post("/", corporationController.createCorporation);
 
 // Get all corporations
 router.get(
   "/",
-  corporationController.getAllCorporations
+  requirePermissions("MANAGE_CORPORATION"),
+  corporationController.getAllCorporations,
 );
 
 // Get corporation by ID
 router.get(
   "/:id",
-  corporationController.getCorporationById
+  requirePermissions("MANAGE_CORPORATION"),
+  corporationController.getCorporationById,
 );
 
 // Update corporation
 router.put(
   "/:id",
-  corporationController.updateCorporation
+  requirePermissions("MANAGE_CORPORATION"),
+  corporationController.updateCorporation,
 );
 
 // Delete corporation
-router.delete(
-  "/:id",
-  corporationController.deleteCorporation
-);
+router.delete("/:id", corporationController.deleteCorporation);
 
 // ==========================================
 // BRANCH ROUTES
@@ -46,31 +48,36 @@ router.delete(
 // Create branch
 router.post(
   "/branches",
-  corporationController.createBranch
+  requirePermissions("MANAGE_BRANCHES"),
+  corporationController.createBranch,
 );
 
 // Get branches by corporation
 router.get(
   "/:corporationId/branches",
-  corporationController.getBranchesByCorporation
+  requirePermissions("MANAGE_BRANCHES"),
+  corporationController.getBranchesByCorporation,
 );
 
 // Get branch by ID
 router.get(
   "/branches/:id",
-  corporationController.getBranchById
+  requirePermissions("MANAGE_BRANCHES"),
+  corporationController.getBranchById,
 );
 
 // Update branch
 router.put(
   "/branches/:id",
-  corporationController.updateBranch
+  requirePermissions("MANAGE_BRANCHES"),
+  corporationController.updateBranch,
 );
 
 // Activate/deactivate branch
 router.patch(
   "/branches/:id/status",
-  corporationController.updateBranchStatus
+  requirePermissions("MANAGE_BRANCHES"),
+  corporationController.updateBranchStatus,
 );
 
 export default router;

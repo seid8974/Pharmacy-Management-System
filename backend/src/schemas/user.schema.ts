@@ -24,8 +24,6 @@ export const createUserSchema = z.object({
 
   phone: z.string().optional(),
 
-  corporationId: z.string().uuid("Invalid corporation ID"),
-
   branchId: z.uuid("Invalid branch ID").optional(),
 
   roleId: z.uuid("Invalid role ID"),

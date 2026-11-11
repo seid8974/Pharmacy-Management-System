@@ -37,7 +37,17 @@ export const createCorporation = async (req: Request, res: Response) => {
 // Get all corporations
 export const getAllCorporations = async (req: Request, res: Response) => {
   try {
-    const corporations = await corporationService.getAllCorporations();
+    const corporationId = req.authSession?.user.corporationId;
+
+    if (!corporationId) {
+      return res.status(403).json({
+        success: false,
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
+    const corporations =
+      await corporationService.getAllCorporations(corporationId);
 
     return res.status(200).json({
       success: true,
@@ -54,8 +64,18 @@ export const getAllCorporations = async (req: Request, res: Response) => {
 // Get corporation by ID
 export const getCorporationById = async (req: Request, res: Response) => {
   try {
+    const corporationId = req.authSession?.user.corporationId;
+
+    if (!corporationId) {
+      return res.status(403).json({
+        success: false,
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
     const corporation = await corporationService.getCorporationById(
       req.params.id as string,
+      corporationId,
     );
 
     if (!corporation) {
@@ -80,11 +100,21 @@ export const getCorporationById = async (req: Request, res: Response) => {
 // Update corporation
 export const updateCorporation = async (req: Request, res: Response) => {
   try {
+    const corporationId = req.authSession?.user.corporationId;
+
+    if (!corporationId) {
+      return res.status(403).json({
+        success: false,
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
     const validatedData = updateCorporationSchema.parse(req.body);
 
     const corporation = await corporationService.updateCorporation(
       req.params.id as string,
       validatedData,
+      corporationId,
     );
 
     return res.status(200).json({
@@ -124,9 +154,21 @@ export const deleteCorporation = async (req: Request, res: Response) => {
 // Create branch
 export const createBranch = async (req: Request, res: Response) => {
   try {
+    const corporationId = req.authSession?.user.corporationId;
+
+    if (!corporationId) {
+      return res.status(403).json({
+        success: false,
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
     const validatedData = createBranchSchema.parse(req.body);
 
-    const branch = await corporationService.createBranch(validatedData);
+    const branch = await corporationService.createBranch(
+      validatedData,
+      corporationId,
+    );
 
     return res.status(201).json({
       success: true,
@@ -144,9 +186,17 @@ export const createBranch = async (req: Request, res: Response) => {
 // Get branches by corporation
 export const getBranchesByCorporation = async (req: Request, res: Response) => {
   try {
-    const branches = await corporationService.getBranchesByCorporation(
-      req.params.corporationId as string,
-    );
+    const corporationId = req.authSession?.user.corporationId;
+
+    if (!corporationId) {
+      return res.status(403).json({
+        success: false,
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
+    const branches =
+      await corporationService.getBranchesByCorporation(corporationId);
 
     return res.status(200).json({
       success: true,
@@ -163,8 +213,18 @@ export const getBranchesByCorporation = async (req: Request, res: Response) => {
 // Get branch by ID
 export const getBranchById = async (req: Request, res: Response) => {
   try {
+    const corporationId = req.authSession?.user.corporationId;
+
+    if (!corporationId) {
+      return res.status(403).json({
+        success: false,
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
     const branch = await corporationService.getBranchById(
       req.params.id as string,
+      corporationId,
     );
 
     if (!branch) {
@@ -189,11 +249,21 @@ export const getBranchById = async (req: Request, res: Response) => {
 // Update branch
 export const updateBranch = async (req: Request, res: Response) => {
   try {
+    const corporationId = req.authSession?.user.corporationId;
+
+    if (!corporationId) {
+      return res.status(403).json({
+        success: false,
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
     const validatedData = updateBranchSchema.parse(req.body);
 
     const branch = await corporationService.updateBranch(
       req.params.id as string,
       validatedData,
+      corporationId,
     );
 
     return res.status(200).json({
@@ -212,9 +282,19 @@ export const updateBranch = async (req: Request, res: Response) => {
 // Activate/deactivate branch
 export const updateBranchStatus = async (req: Request, res: Response) => {
   try {
+    const corporationId = req.authSession?.user.corporationId;
+
+    if (!corporationId) {
+      return res.status(403).json({
+        success: false,
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
     const branch = await corporationService.updateBranchStatus(
       req.params.id as string,
       req.body.isActive,
+      corporationId,
     );
 
     return res.status(200).json({

@@ -8,7 +8,7 @@ import { z } from "zod";
 export const createCorporationSchema = z.object({
   name: z
     .string()
-    .min(2, "Corporation name must be at least 2 characters")
+    .min(3, "Corporation name must be at least 3 characters")
     .max(100),
 
   email: z
@@ -30,27 +30,24 @@ export const updateCorporationSchema =
 export const createBranchSchema = z.object({
   name: z
     .string()
-    .min(2, "Branch name must be at least 2 characters")
+    .min(3, "Branch name must be at least 3 characters")
     .max(100),
 
   code: z
     .string()
-    .min(2, "Branch code must be at least 2 characters")
+    .min(3, "Branch code must be at least 3 characters")
     .max(20),
 
   address: z.string().optional(),
 
   phone: z.string().optional(),
 
-  corporationId: z.uuid(
-    "Invalid corporation ID"
-  ),
 });
 
 export const updateBranchSchema = z.object({
-  name: z.string().min(2).max(100).optional(),
+  name: z.string().min(3).max(100).optional(),
 
-  code: z.string().min(2).max(20).optional(),
+  code: z.string().min(3).max(20).optional(),
 
   address: z.string().optional(),
 
