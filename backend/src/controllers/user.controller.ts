@@ -1,5 +1,3 @@
-
-
 import { Request, Response } from "express";
 import * as userService from "../services/user.service";
 import {
@@ -11,9 +9,17 @@ import {
 // Create a new user
 export const createUser = async (req: Request, res: Response) => {
   try {
+    const corporationId = req.authSession?.user.corporationId;
+
+    if (!corporationId) {
+      return res.status(403).json({
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
     const validatedData = createUserSchema.parse(req.body);
 
-    const user = await userService.createUser(validatedData);
+    const user = await userService.createUser(validatedData, corporationId);
 
     return res.status(201).json({
       message: "User created successfully",
@@ -27,9 +33,17 @@ export const createUser = async (req: Request, res: Response) => {
 };
 
 // Get all users
-export const getAllUsers = async (_req: Request, res: Response) => {
+export const getAllUsers = async (req: Request, res: Response) => {
   try {
-    const users = await userService.getAllUsers();
+    const corporationId = req.authSession?.user.corporationId;
+
+    if (!corporationId) {
+      return res.status(403).json({
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
+    const users = await userService.getAllUsers(corporationId);
 
     return res.status(200).json({
       message: "Users retrieved successfully",
@@ -45,7 +59,18 @@ export const getAllUsers = async (_req: Request, res: Response) => {
 // Get one user
 export const getUserById = async (req: Request, res: Response) => {
   try {
-    const user = await userService.getUserById(req.params.id as string);
+    const corporationId = req.authSession?.user.corporationId;
+
+    if (!corporationId) {
+      return res.status(403).json({
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
+    const user = await userService.getUserById(
+      req.params.id as string,
+      corporationId,
+    );
 
     return res.status(200).json({
       message: "User retrieved successfully",
@@ -63,11 +88,20 @@ export const getUserById = async (req: Request, res: Response) => {
 // Update user
 export const updateUser = async (req: Request, res: Response) => {
   try {
+    const corporationId = req.authSession?.user.corporationId;
+
+    if (!corporationId) {
+      return res.status(403).json({
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
     const validatedData = updateUserSchema.parse(req.body);
 
     const user = await userService.updateUser(
       req.params.id as string,
-      validatedData
+      validatedData,
+      corporationId,
     );
 
     return res.status(200).json({
@@ -86,11 +120,20 @@ export const updateUser = async (req: Request, res: Response) => {
 // Assign role to user
 export const assignRole = async (req: Request, res: Response) => {
   try {
+    const corporationId = req.authSession?.user.corporationId;
+
+    if (!corporationId) {
+      return res.status(403).json({
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
     const validatedData = assignRoleSchema.parse(req.body);
 
     const user = await userService.assignRole(
       req.params.id as string,
-      validatedData
+      validatedData,
+      corporationId,
     );
 
     return res.status(200).json({

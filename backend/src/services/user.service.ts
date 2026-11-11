@@ -5,6 +5,7 @@ import {
   UpdateUserInput,
   AssignRoleInput,
 } from "../schemas/user.schema";
+import { Prisma } from "@prisma/client";
 
 const ALLOWED_ROLES = [
   "HQ_ADMIN",
@@ -14,18 +15,46 @@ const ALLOWED_ROLES = [
   "INVENTORY_MANAGER",
 ];
 
-// create a new user and assign a role
-export const createUser = async (data: CreateUserInput) => {
-  // 1. Check whether the corporation exists
+const userSelect = {
+  id: true,
+  name: true,
+  firstName: true,
+  lastName: true,
+  email: true,
+  phone: true,
+  status: true,
+  corporationId: true,
+  branchId: true,
+  createdAt: true,
+  updatedAt: true,
+  userRoles: {
+    select: {
+      role: {
+        select: {
+          id: true,
+          name: true,
+          description: true,
+        },
+      },
+    },
+  },
+} satisfies Prisma.UserSelect;
+
+// Create a staff user, Better Auth credential account, and role.
+export const createUser = async (
+  data: CreateUserInput,
+  corporationId: string,
+) => {
+  // 1. Validate the corporation from the authenticated session.
   const corporation = await prisma.corporation.findUnique({
-    where: { id: data.corporationId },
+    where: { id: corporationId },
   });
 
   if (!corporation) {
     throw new Error("Corporation not found");
   }
 
-  // 2. Check whether the selected role exists
+  // 2. Validate the selected role.
   const role = await prisma.role.findUnique({
     where: { id: data.roleId },
   });
@@ -34,12 +63,12 @@ export const createUser = async (data: CreateUserInput) => {
     throw new Error("Invalid staff role");
   }
 
-  // 3. Branch managers and other branch staff must have a branch
+  // 3. Non-HQ staff must be assigned to a branch.
   if (role.name !== "HQ_ADMIN" && !data.branchId) {
     throw new Error("A branch is required for this role");
   }
 
-  // 4. If a branch is provided, validate it
+  // 4. Validate the branch belongs to this corporation.
   if (data.branchId) {
     const branch = await prisma.branch.findUnique({
       where: { id: data.branchId },
@@ -49,10 +78,8 @@ export const createUser = async (data: CreateUserInput) => {
       throw new Error("Branch not found");
     }
 
-    if (branch.corporationId !== data.corporationId) {
-      throw new Error(
-        "This branch does not belong to the selected corporation",
-      );
+    if (branch.corporationId !== corporationId) {
+      throw new Error("This branch does not belong to your corporation");
     }
 
     if (!branch.isActive) {
@@ -60,83 +87,53 @@ export const createUser = async (data: CreateUserInput) => {
     }
   }
 
-  // 5. Hash the password before saving
+  // 5. Hash the password for Better Auth's credential Account.
   const hashedPassword = await bcrypt.hash(data.password, 12);
 
-  // 6. Create the user and assign the selected role
-  const user = await prisma.user.create({
-    data: {
-      firstName: data.firstName,
-      lastName: data.lastName,
-      email: data.email,
-      password: hashedPassword,
-      phone: data.phone ?? null,
-      corporationId: data.corporationId,
-      branchId: data.branchId ?? null,
-
-      userRoles: {
-        create: {
-          roleId: data.roleId,
-        },
+  // 6. Create User, Account, and UserRole atomically.
+  return await prisma.$transaction(async (tx) => {
+    const user = await tx.user.create({
+      data: {
+        name: `${data.firstName} ${data.lastName}`.trim(),
+        firstName: data.firstName,
+        lastName: data.lastName,
+        email: data.email,
+        emailVerified: false,
+        phone: data.phone ?? null,
+        corporationId,
+        branchId: data.branchId ?? null,
       },
-    },
+    });
 
-    // Never return the password or password hash
-    select: {
-      id: true,
-      firstName: true,
-      lastName: true,
-      email: true,
-      phone: true,
-      status: true,
-      corporationId: true,
-      branchId: true,
-      createdAt: true,
-      updatedAt: true,
-
-      userRoles: {
-        select: {
-          role: {
-            select: {
-              id: true,
-              name: true,
-              description: true,
-            },
-          },
-        },
+    // Better Auth stores email/password credentials in Account.
+    await tx.account.create({
+      data: {
+        accountId: user.id,
+        providerId: "credential",
+        userId: user.id,
+        password: hashedPassword,
       },
-    },
+    });
+
+    await tx.userRole.create({
+      data: {
+        userId: user.id,
+        roleId: data.roleId,
+      },
+    });
+
+    return await tx.user.findUniqueOrThrow({
+      where: { id: user.id },
+      select: userSelect,
+    });
   });
-
-  return user;
 };
 
 // Get all users
-export const getAllUsers = async () => {
+export const getAllUsers = async (corporationId: string) => {
   return await prisma.user.findMany({
-    select: {
-      id: true,
-      firstName: true,
-      lastName: true,
-      email: true,
-      phone: true,
-      status: true,
-      corporationId: true,
-      branchId: true,
-      createdAt: true,
-      updatedAt: true,
-      userRoles: {
-        select: {
-          role: {
-            select: {
-              id: true,
-              name: true,
-              description: true,
-            },
-          },
-        },
-      },
-    },
+    where: { corporationId },
+    select: userSelect,
     orderBy: {
       createdAt: "desc",
     },
@@ -144,32 +141,10 @@ export const getAllUsers = async () => {
 };
 
 // Get one user by ID
-export const getUserById = async (id: string) => {
+export const getUserById = async (id: string,corporationId:string) => {
   const user = await prisma.user.findUnique({
-    where: { id },
-    select: {
-      id: true,
-      firstName: true,
-      lastName: true,
-      email: true,
-      phone: true,
-      status: true,
-      corporationId: true,
-      branchId: true,
-      createdAt: true,
-      updatedAt: true,
-      userRoles: {
-        select: {
-          role: {
-            select: {
-              id: true,
-              name: true,
-              description: true,
-            },
-          },
-        },
-      },
-    },
+    where: { id , corporationId},
+    select: userSelect,
   });
 
   if (!user) {
@@ -180,9 +155,9 @@ export const getUserById = async (id: string) => {
 };
 
 // Update user information
-export const updateUser = async (id: string, data: UpdateUserInput) => {
+export const updateUser = async (id: string, data: UpdateUserInput , corporationId:string) => {
   const existingUser = await prisma.user.findUnique({
-    where: { id },
+    where: { id,corporationId },
     include: {
       userRoles: {
         include: {
@@ -235,36 +210,14 @@ export const updateUser = async (id: string, data: UpdateUserInput) => {
       ...(data.branchId !== undefined && { branchId: data.branchId }),
       ...(data.status !== undefined && { status: data.status }),
     },
-    select: {
-      id: true,
-      firstName: true,
-      lastName: true,
-      email: true,
-      phone: true,
-      status: true,
-      corporationId: true,
-      branchId: true,
-      createdAt: true,
-      updatedAt: true,
-      userRoles: {
-        select: {
-          role: {
-            select: {
-              id: true,
-              name: true,
-              description: true,
-            },
-          },
-        },
-      },
-    },
+    select: userSelect,
   });
 };
 
 // Assign a role to a user
-export const assignRole = async (userId: string, data: AssignRoleInput) => {
+export const assignRole = async (userId: string, data: AssignRoleInput,corporationId:string) => {
   const user = await prisma.user.findUnique({
-    where: { id: userId },
+    where: { id: userId, corporationId },
     include: {
       userRoles: {
         include: {
@@ -309,5 +262,5 @@ export const assignRole = async (userId: string, data: AssignRoleInput) => {
     });
   }
 
-  return await getUserById(userId);
+  return await getUserById(userId, corporationId);
 };

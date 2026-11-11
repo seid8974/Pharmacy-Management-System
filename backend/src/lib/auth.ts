@@ -9,16 +9,44 @@ export const auth = betterAuth({
   }),
 
   secret: process.env.AUTH_SECRET!,
-  baseUrl: process.env.BASE_URL!,
+  baseURL: process.env.BASE_URL!,
 
   trustedOrigins: [process.env.BASE_URL!],
+
+  user: {
+    additionalFields: {
+      firstName: {
+        type: "string",
+        required: true,
+        input: false,
+      },
+      lastName: {
+        type: "string",
+        required: true,
+        input: false,
+      },
+      corporationId: {
+        type: "string",
+        required: true,
+        input: false,
+      },
+      branchId: {
+        type: "string",
+        required: false,
+        input: false,
+      },
+      status: {
+        type: "string",
+        required: true,
+        input: false,
+      },
+    },
+  },
 
   emailAndPassword: {
     enabled: true,
 
-
-    // only authenticate users that have been verified
-    disableSignUp: false,
+    disableSignUp: true,
 
     // password hashing and verification
     password: {
@@ -28,6 +56,12 @@ export const auth = betterAuth({
 
       verify: async ({ password, hash }) => {
         return bcrypt.compare(password, hash);
+      },
+    },
+
+    advanced: {
+      database: {
+        validateSchema: false,
       },
     },
   },
