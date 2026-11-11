@@ -1,36 +1,29 @@
-
 import prisma from "../config/prisma";
 import {
   CreateMedicineCategoryInput,
   UpdateMedicineCategoryInput,
 } from "../schemas/medicineCategory.schema";
 
-
-
-// Create category
+// Create category inside the authenticated user's corporation
 export const createCategory = async (
-  data: CreateMedicineCategoryInput
+  data: CreateMedicineCategoryInput,
+  corporationId: string,
 ) => {
-  const corporation = await prisma.corporation.findUnique({
-    where: { id: data.corporationId },
-  });
-
-  if (!corporation) {
-    throw new Error("Corporation not found");
-  }
-
   return await prisma.medicineCategory.create({
     data: {
       name: data.name ?? null,
       description: data.description ?? null,
-      corporationId: data.corporationId ?? null,
+      corporationId,
     },
   });
 };
 
-// Get all categories
-export const getAllCategories = async () => {
+//  Get all categories for a corporation
+export const getAllCategories = async (corporationId: string) => {
   return await prisma.medicineCategory.findMany({
+    where: {
+      corporationId,
+    },
     include: {
       _count: {
         select: {
@@ -45,9 +38,7 @@ export const getAllCategories = async () => {
 };
 
 // Get categories by corporation
-export const getCategoriesByCorporation = async (
-  corporationId: string
-) => {
+export const getCategoriesByCorporation = async (corporationId: string) => {
   return await prisma.medicineCategory.findMany({
     where: { corporationId },
     include: {
@@ -64,9 +55,9 @@ export const getCategoriesByCorporation = async (
 };
 
 // Get one category
-export const getCategoryById = async (id: string) => {
+export const getCategoryById = async (id: string, corporationId: string) => {
   const category = await prisma.medicineCategory.findUnique({
-    where: { id },
+    where: { id, corporationId },
     include: {
       medicines: true,
     },
@@ -82,10 +73,11 @@ export const getCategoryById = async (id: string) => {
 // Update category
 export const updateCategory = async (
   id: string,
-  data: UpdateMedicineCategoryInput
+  corporationId: string,
+  data: UpdateMedicineCategoryInput,
 ) => {
   const category = await prisma.medicineCategory.findUnique({
-    where: { id },
+    where: { id, corporationId },
   });
 
   if (!category) {
@@ -94,17 +86,17 @@ export const updateCategory = async (
 
   return await prisma.medicineCategory.update({
     where: { id },
-    data:{
-        ...(data.name !== undefined && { name: data.name }),
-        ...(data.description !== undefined && { description: data.description }),       
+    data: {
+      ...(data.name !== undefined && { name: data.name }),
+      ...(data.description !== undefined && { description: data.description }),
     },
   });
 };
 
 // Delete category
-export const deleteCategory = async (id: string) => {
+export const deleteCategory = async (id: string, corporationId: string) => {
   const category = await prisma.medicineCategory.findUnique({
-    where: { id },
+    where: { id, corporationId },
     include: {
       _count: {
         select: {
@@ -119,9 +111,7 @@ export const deleteCategory = async (id: string) => {
   }
 
   if (category._count.medicines > 0) {
-    throw new Error(
-      "Cannot delete category because it contains medicines"
-    );
+    throw new Error("Cannot delete category because it contains medicines");
   }
 
   return await prisma.medicineCategory.delete({

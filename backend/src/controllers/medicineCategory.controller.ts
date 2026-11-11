@@ -1,4 +1,3 @@
-
 import { Request, Response } from "express";
 import * as categoryService from "../services/medicineCategory.service";
 import {
@@ -6,12 +5,27 @@ import {
   updateMedicineCategorySchema,
 } from "../schemas/medicineCategory.schema";
 
+const getCorporationId = (req: Request): string | null => {
+  return req.authSession?.user.corporationId ?? null;
+};
+
 // Create category
 export const createCategory = async (req: Request, res: Response) => {
   try {
+    const corporationId = getCorporationId(req);
+
+    if (!corporationId) {
+      return res.status(403).json({
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
     const validatedData = createMedicineCategorySchema.parse(req.body);
 
-    const category = await categoryService.createCategory(validatedData);
+    const category = await categoryService.createCategory(
+      validatedData,
+      corporationId,
+    );
 
     return res.status(201).json({
       message: "Medicine category created successfully",
@@ -25,9 +39,17 @@ export const createCategory = async (req: Request, res: Response) => {
 };
 
 // Get all categories
-export const getAllCategories = async (_req: Request, res: Response) => {
+export const getAllCategories = async (req: Request, res: Response) => {
   try {
-    const categories = await categoryService.getAllCategories();
+    const corporationId = getCorporationId(req);
+
+    if (!corporationId) {
+      return res.status(403).json({
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
+    const categories = await categoryService.getAllCategories(corporationId);
 
     return res.status(200).json({
       message: "Medicine categories retrieved successfully",
@@ -43,12 +65,19 @@ export const getAllCategories = async (_req: Request, res: Response) => {
 // Get categories by corporation
 export const getCategoriesByCorporation = async (
   req: Request,
-  res: Response
+  res: Response,
 ) => {
   try {
-    const categories = await categoryService.getCategoriesByCorporation(
-      req.params.corporationId as string
-    );
+    const corporationId = getCorporationId(req);
+
+    if (!corporationId) {
+      return res.status(403).json({
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
+    const categories =
+      await categoryService.getCategoriesByCorporation(corporationId);
 
     return res.status(200).json({
       message: "Corporation categories retrieved successfully",
@@ -64,15 +93,25 @@ export const getCategoriesByCorporation = async (
 // Get one category
 export const getCategoryById = async (req: Request, res: Response) => {
   try {
-    const category = await categoryService.getCategoryById(req.params.id as string);
+    const corporationId = getCorporationId(req);
+
+    if (!corporationId) {
+      return res.status(403).json({
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
+    const category = await categoryService.getCategoryById(
+      req.params.id as string,
+      corporationId,
+    );
 
     return res.status(200).json({
       message: "Medicine category retrieved successfully",
       data: category,
     });
   } catch (error: any) {
-    const status =
-      error.message === "Medicine category not found" ? 404 : 500;
+    const status = error.message === "Medicine category not found" ? 404 : 500;
 
     return res.status(status).json({
       message: error.message || "Failed to retrieve category",
@@ -83,11 +122,20 @@ export const getCategoryById = async (req: Request, res: Response) => {
 // Update category
 export const updateCategory = async (req: Request, res: Response) => {
   try {
+    const corporationId = getCorporationId(req);
+
+    if (!corporationId) {
+      return res.status(403).json({
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
     const validatedData = updateMedicineCategorySchema.parse(req.body);
 
     const category = await categoryService.updateCategory(
       req.params.id as string,
-      validatedData
+      corporationId,
+      validatedData,
     );
 
     return res.status(200).json({
@@ -95,8 +143,7 @@ export const updateCategory = async (req: Request, res: Response) => {
       data: category,
     });
   } catch (error: any) {
-    const status =
-      error.message === "Medicine category not found" ? 404 : 400;
+    const status = error.message === "Medicine category not found" ? 404 : 400;
 
     return res.status(status).json({
       message: error.message || "Failed to update category",
@@ -107,14 +154,24 @@ export const updateCategory = async (req: Request, res: Response) => {
 // Delete category
 export const deleteCategory = async (req: Request, res: Response) => {
   try {
-    await categoryService.deleteCategory(req.params.id as string);
+    const corporationId = getCorporationId(req);
+
+    if (!corporationId) {
+      return res.status(403).json({
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
+    await categoryService.deleteCategory(
+      req.params.id as string,
+      corporationId,
+    );
 
     return res.status(200).json({
       message: "Medicine category deleted successfully",
     });
   } catch (error: any) {
-    const status =
-      error.message === "Medicine category not found" ? 404 : 400;
+    const status = error.message === "Medicine category not found" ? 404 : 400;
 
     return res.status(status).json({
       message: error.message || "Failed to delete category",
