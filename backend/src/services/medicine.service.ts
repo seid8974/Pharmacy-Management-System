@@ -222,7 +222,7 @@ export const deleteMedicine = async (id: string, corporationId: string) => {
     throw new Error("Medicine not found in your corporation");
   }
 
-//   Soft delete: mark the medicine as inactive instead of removing it from the database
+  //   Soft delete: mark the medicine as inactive instead of removing it from the database
   return await prisma.medicine.update({
     where: {
       id,
