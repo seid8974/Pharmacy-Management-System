@@ -39,7 +39,7 @@ router.put(
 );
 
 // Delete corporation
-router.delete("/:id", corporationController.deleteCorporation);
+router.delete("/:id", requirePermissions("MANAGE_CORPORATION"), corporationController.deleteCorporation);
 
 // ==========================================
 // BRANCH ROUTES

@@ -14,6 +14,7 @@ import roleRoutes from "./routes/role.routes";
 import medicineCategoryRoutes from "./routes/medicineCategory.routes";
 import medicineRoutes from "./routes/medicine.routes";
 import supplierRoutes from "./routes/supplier.routes";
+import purchaseRoutes from "./routes/purchase.routes";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -40,7 +41,7 @@ app.use("/api/roles", roleRoutes);
 app.use("/api/medicine-categories", medicineCategoryRoutes);
 app.use("/api/medicines", medicineRoutes);
 app.use("/api/suppliers", supplierRoutes);
-
+app.use("/api/purchases", purchaseRoutes);
 
 // test route
 app.get("/", (req, res) => {
