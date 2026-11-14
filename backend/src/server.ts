@@ -17,6 +17,7 @@ import supplierRoutes from "./routes/supplier.routes";
 import purchaseRoutes from "./routes/purchase.routes";
 import inventoryRoutes from "./routes/inventory.routes";
 import stockMovementRoutes from "./routes/stockMovement.routes";
+import stockAdjustmentRoutes from "./routes/stockAdjustment.routes";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -46,6 +47,7 @@ app.use("/api/suppliers", supplierRoutes);
 app.use("/api/purchases", purchaseRoutes);
 app.use("/api/inventory", inventoryRoutes);
 app.use("/api/stock-movements", stockMovementRoutes);
+app.use("/api/stock-adjustments", stockAdjustmentRoutes);
 
 // test route
 app.get("/", (req, res) => {
