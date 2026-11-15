@@ -61,21 +61,21 @@ router.get(
 
 // Get branch by ID
 router.get(
-  "/branches/:id",
+  "/:corporationId/branches/:id",
   requirePermissions("MANAGE_BRANCHES"),
   corporationController.getBranchById,
 );
 
 // Update branch
 router.put(
-  "/branches/:id",
+  "/:corporationId/branches/:id",
   requirePermissions("MANAGE_BRANCHES"),
   corporationController.updateBranch,
 );
 
 // Activate/deactivate branch
 router.patch(
-  "/branches/:id/status",
+  "/:corporationId/branches/:id/status",
   requirePermissions("MANAGE_BRANCHES"),
   corporationController.updateBranchStatus,
 );

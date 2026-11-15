@@ -267,6 +267,8 @@ model Branch {
   cashRegisters CashRegister[]
   notifications Notification[]
 
+  members Member[]
+
   @@unique([corporationId, code])
   @@index([corporationId])
 }
@@ -291,8 +293,11 @@ model User {
   branch   Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
 
   // Better Auth relations
-  sessions Session[]
-  accounts Account[]
+
+  sessions    Session[]
+  accounts    Account[]
+  members     Member[]
+  invitations Invitation[]
 
   // Keep your existing application relations
   userRoles             UserRole[]
@@ -304,8 +309,14 @@ model User {
   openedCashSessions    CashSession[]  @relation("CashSessionOpenedBy")
   closedCashSessions    CashSession[]  @relation("CashSessionClosedBy")
 
+  role       String?
+  banned     Boolean?  @default(false)
+  banReason  String?
+  banExpires DateTime?
+
   @@index([corporationId])
   @@index([branchId])
+  @@map("User")
 }
 
 model Role {
@@ -1288,7 +1299,12 @@ model Session {
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  activeOrganizationId String?
+
+  impersonatedBy String?
+
   @@index([userId])
+  @@map("Session")
 }
 
 model Account {
@@ -1308,6 +1324,7 @@ model Account {
   updatedAt             DateTime  @updatedAt
 
   @@index([userId])
+  @@map("Account")
 }
 
 model Verification {
@@ -1319,4 +1336,76 @@ model Verification {
   updatedAt  DateTime @updatedAt
 
   @@index([identifier])
+  @@map("Verification")
+}
+
+model Organization {
+  id        String   @id
+  name      String
+  slug      String
+  logo      String?
+  createdAt DateTime
+  metadata  String?
+
+  members     Member[]
+  invitations Invitation[]
+
+  organizationRoles OrganizationRole[]
+
+  @@unique([slug])
+  @@map("organization")
+}
+
+model Member {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  branchId String?
+  branch   Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  role      String   @default("member")
+  createdAt DateTime
+
+  @@unique([organizationId, userId])
+  @@index([organizationId])
+  @@index([userId])
+  @@index([branchId])
+  @@map("member")
+}
+
+model Invitation {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  email          String
+  role           String?
+  status         String       @default("pending")
+  expiresAt      DateTime
+  createdAt      DateTime     @default(now())
+  inviterId      String
+  inviter        User         @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([email])
+  @@map("invitation")
+}
+
+model OrganizationRole {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  role       String
+  permission String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([organizationId, role])
+  @@index([role])
+  @@index([organizationId])
+  @@map("organization_role")
 }

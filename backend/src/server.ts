@@ -18,6 +18,7 @@ import purchaseRoutes from "./routes/purchase.routes";
 import inventoryRoutes from "./routes/inventory.routes";
 import stockMovementRoutes from "./routes/stockMovement.routes";
 import stockAdjustmentRoutes from "./routes/stockAdjustment.routes";
+import stockTransferRoutes from "./routes/stockTransfer.routes";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -39,8 +40,8 @@ app.use(express.urlencoded({ extended: true }));
 
 // API Routes
 app.use("/api/corporations", corporationRoutes);
-app.use("/api/users", userRoutes);
-app.use("/api/roles", roleRoutes);
+// app.use("/api/users", userRoutes);
+// app.use("/api/roles", roleRoutes);
 app.use("/api/medicine-categories", medicineCategoryRoutes);
 app.use("/api/medicines", medicineRoutes);
 app.use("/api/suppliers", supplierRoutes);
@@ -48,6 +49,7 @@ app.use("/api/purchases", purchaseRoutes);
 app.use("/api/inventory", inventoryRoutes);
 app.use("/api/stock-movements", stockMovementRoutes);
 app.use("/api/stock-adjustments", stockAdjustmentRoutes);
+app.use("/api/stock-transfers", stockTransferRoutes);
 
 // test route
 app.get("/", (req, res) => {

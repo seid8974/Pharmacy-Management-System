@@ -1,5 +1,8 @@
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
+import { admin, organization } from "better-auth/plugins";
+import { ac, pharmacyRoles } from "../auth/permissions";
+
 import bcrypt from "bcryptjs";
 import prisma from "../config/prisma";
 
@@ -58,11 +61,34 @@ export const auth = betterAuth({
         return bcrypt.compare(password, hash);
       },
     },
-
-    advanced: {
-      database: {
-        validateSchema: false,
-      },
-    },
   },
+
+  // advanced: {
+  //   database: {
+  //     validateSchema: false,
+  //   },
+  // },
+
+  plugins: [
+    admin(),
+    organization({
+      ac, // Must be defined in order for dynamic access control to work
+      roles: pharmacyRoles,
+      dynamicAccessControl: {
+        enabled: true,
+      },
+
+      schema: {
+        member: {
+          additionalFields: {
+            branchId: {
+              type: "string",
+              required: false,
+              input: false,
+            },
+          },
+        },
+      },
+    }),
+  ],
 });
