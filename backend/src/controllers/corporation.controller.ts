@@ -37,7 +37,7 @@ export const createCorporation = async (req: Request, res: Response) => {
 // Get all corporations
 export const getAllCorporations = async (req: Request, res: Response) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res.status(403).json({
@@ -64,7 +64,7 @@ export const getAllCorporations = async (req: Request, res: Response) => {
 // Get corporation by ID
 export const getCorporationById = async (req: Request, res: Response) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res.status(403).json({
@@ -100,7 +100,7 @@ export const getCorporationById = async (req: Request, res: Response) => {
 // Update corporation
 export const updateCorporation = async (req: Request, res: Response) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res.status(403).json({
@@ -154,7 +154,7 @@ export const deleteCorporation = async (req: Request, res: Response) => {
 // Create branch
 export const createBranch = async (req: Request, res: Response) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res.status(403).json({
@@ -186,7 +186,7 @@ export const createBranch = async (req: Request, res: Response) => {
 // Get branches by corporation
 export const getBranchesByCorporation = async (req: Request, res: Response) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res.status(403).json({
@@ -213,7 +213,7 @@ export const getBranchesByCorporation = async (req: Request, res: Response) => {
 // Get branch by ID
 export const getBranchById = async (req: Request, res: Response) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res.status(403).json({
@@ -249,7 +249,7 @@ export const getBranchById = async (req: Request, res: Response) => {
 // Update branch
 export const updateBranch = async (req: Request, res: Response) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res.status(403).json({
@@ -282,7 +282,7 @@ export const updateBranch = async (req: Request, res: Response) => {
 // Activate/deactivate branch
 export const updateBranchStatus = async (req: Request, res: Response) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res.status(403).json({

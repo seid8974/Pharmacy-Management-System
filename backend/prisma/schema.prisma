@@ -1351,6 +1351,7 @@ model Organization {
   invitations Invitation[]
 
   organizationRoles OrganizationRole[]
+  roleDefinitions   OrganizationRoleDefinition[]
 
   @@unique([slug])
   @@map("organization")
@@ -1366,14 +1367,31 @@ model Member {
   branchId String?
   branch   Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
 
-  role      String   @default("member")
-  createdAt DateTime
+  role        String       @default("member")
+  createdAt   DateTime
+  memberRoles MemberRole[]
 
   @@unique([organizationId, userId])
   @@index([organizationId])
   @@index([userId])
   @@index([branchId])
   @@map("member")
+}
+
+model MemberRole {
+  id               String                     @id
+  memberId         String
+  member           Member                     @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  role             String
+  roleDefinitionId String
+  roleDefinition   OrganizationRoleDefinition @relation(fields: [roleDefinitionId], references: [id], onDelete: Cascade)
+  createdAt        DateTime                   @default(now())
+
+  @@unique([memberId, role])
+  @@unique([memberId, roleDefinitionId])
+  @@index([role])
+  @@index([roleDefinitionId])
+  @@map("member_role")
 }
 
 model Invitation {
@@ -1398,14 +1416,36 @@ model OrganizationRole {
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
-  role       String
-  permission String
+  role             String
+  permission       String
+  roleDefinitionId String
+  roleDefinition   OrganizationRoleDefinition @relation(fields: [roleDefinitionId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@unique([organizationId, role])
+  @@unique([organizationId, role, permission])
+  @@unique([roleDefinitionId, permission])
   @@index([role])
   @@index([organizationId])
+  @@index([roleDefinitionId])
   @@map("organization_role")
+}
+
+model OrganizationRoleDefinition {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name              String
+  description       String?
+  isSystem          Boolean            @default(false)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  memberRoles       MemberRole[]
+  organizationRoles OrganizationRole[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("organization_role_definition")
 }

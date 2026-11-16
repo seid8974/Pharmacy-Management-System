@@ -22,13 +22,13 @@ import {
 const getUserInfo = (req: Request) => {
   const user = req.authSession?.user;
 
-  if (!user?.id || !user.corporationId) {
-    throw new Error("Authenticated user information is missing.");
+  if (!user?.id || !req.organizationId) {
+    throw new Error("Authentication or active organization is missing.");
   }
 
   return {
     userId: user.id,
-    corporationId: user.corporationId,
+    corporationId: req.organizationId,
   };
 };
 

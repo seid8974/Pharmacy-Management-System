@@ -12,7 +12,7 @@ export const createSupplier = async (
   next: NextFunction,
 ) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res.status(403).json({ message: "Corporation access denied!" });
@@ -41,7 +41,7 @@ export const getAllSuppliers = async (
   next: NextFunction,
 ) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res
@@ -67,7 +67,7 @@ export const getSupplierById = async (
   next: NextFunction,
 ) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res
@@ -100,7 +100,7 @@ export const updateSupplier = async (
   next: NextFunction,
 ) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res
@@ -132,7 +132,7 @@ export const deleteSupplier = async (
   next: NextFunction,
 ) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res.status(403).json({ message: "Corporation access denied." });

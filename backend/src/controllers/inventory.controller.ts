@@ -11,9 +11,13 @@ import * as inventoryService from "../services/inventory.service";
 function getUserInfo(req: Request) {
   const user = req.authSession!.user;
 
+  if (!user?.id || !req.organizationId) {
+    throw new Error("Authentication or active organization is missing.");
+  }
+
   return {
     userId: user.id,
-    corporationId: user.corporationId,
+    corporationId: req.organizationId!,
   };
 }
 

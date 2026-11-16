@@ -40,8 +40,8 @@ app.use(express.urlencoded({ extended: true }));
 
 // API Routes
 app.use("/api/corporations", corporationRoutes);
-// app.use("/api/users", userRoutes);
-// app.use("/api/roles", roleRoutes);
+app.use("/api/users", userRoutes);
+app.use("/api/roles", roleRoutes);
 app.use("/api/medicine-categories", medicineCategoryRoutes);
 app.use("/api/medicines", medicineRoutes);
 app.use("/api/suppliers", supplierRoutes);

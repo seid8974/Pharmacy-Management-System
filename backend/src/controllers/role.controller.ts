@@ -2,13 +2,18 @@
 import { Request, Response } from "express";
 import * as roleService from "../services/role.service";
 
-// Get all roles
-export const getAllRoles = async (_req: Request, res: Response) => {
+export const getAllRoles = async (req: Request, res: Response) => {
   try {
-    const roles = await roleService.getAllRoles();
+    if (!req.organizationId) {
+      return res.status(403).json({
+        message: "No active organization found",
+      });
+    }
+
+    const roles = await roleService.getAllRoles(req.organizationId);
 
     return res.status(200).json({
-      message: "Roles retrieved successfully",
+      message: "Organization roles retrieved successfully",
       data: roles,
     });
   } catch (error: any) {
@@ -18,13 +23,21 @@ export const getAllRoles = async (_req: Request, res: Response) => {
   }
 };
 
-// Get one role
 export const getRoleById = async (req: Request, res: Response) => {
   try {
-    const role = await roleService.getRoleById(req.params.id as string);
+    if (!req.organizationId) {
+      return res.status(403).json({
+        message: "No active organization found",
+      });
+    }
+
+    const role = await roleService.getRoleById(
+      req.organizationId,
+      req.params.id as string,
+    );
 
     return res.status(200).json({
-      message: "Role retrieved successfully",
+      message: "Organization role retrieved successfully",
       data: role,
     });
   } catch (error: any) {
@@ -36,10 +49,9 @@ export const getRoleById = async (req: Request, res: Response) => {
   }
 };
 
-// Get all permissions
 export const getAllPermissions = async (
   _req: Request,
-  res: Response
+  res: Response,
 ) => {
   try {
     const permissions = await roleService.getAllPermissions();

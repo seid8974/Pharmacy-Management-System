@@ -12,7 +12,7 @@ export const createMedicine = async (
   next: NextFunction,
 ) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res
@@ -43,7 +43,7 @@ export const getAllMedicines = async (
   next: NextFunction,
 ) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res
@@ -69,7 +69,7 @@ export const getMedicineById = async (
   next: NextFunction,
 ) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res
@@ -102,7 +102,7 @@ export const updateMedicine = async (
   next: NextFunction,
 ) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res
@@ -133,7 +133,7 @@ export const deleteMedicine = async (
   next: NextFunction,
 ) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res

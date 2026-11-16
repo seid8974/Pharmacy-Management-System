@@ -1,4 +1,3 @@
-
 import type { Request, Response, NextFunction } from "express";
 
 import {
@@ -13,13 +12,13 @@ import * as stockTransferService from "../services/stockTransfer.service";
 const getUserInfo = (req: Request) => {
   const user = req.authSession?.user;
 
-  if (!user?.id || !user.corporationId) {
-    throw new Error("Authenticated user information is missing.");
+  if (!user?.id || !req.organizationId) {
+    throw new Error("Authentication or active organization is missing.");
   }
 
   return {
     userId: user.id,
-    corporationId: user.corporationId,
+    corporationId: req.organizationId!,
   };
 };
 
@@ -27,7 +26,7 @@ const getUserInfo = (req: Request) => {
 export const createStockTransfer = async (
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) => {
   try {
     const data = createStockTransferSchema.parse(req.body);
@@ -36,7 +35,7 @@ export const createStockTransfer = async (
     const transfer = await stockTransferService.createStockTransfer(
       data,
       corporationId,
-      userId
+      userId,
     );
 
     res.status(201).json({
@@ -52,7 +51,7 @@ export const createStockTransfer = async (
 export const getAllStockTransfers = async (
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) => {
   try {
     const data = stockTransferQuerySchema.parse(req.query);
@@ -61,7 +60,7 @@ export const getAllStockTransfers = async (
     const result = await stockTransferService.getAllStockTransfers(
       data,
       corporationId,
-      userId
+      userId,
     );
 
     res.status(200).json(result);
@@ -74,7 +73,7 @@ export const getAllStockTransfers = async (
 export const getStockTransferById = async (
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) => {
   try {
     const { id } = stockTransferIdSchema.parse(req.params);
@@ -83,7 +82,7 @@ export const getStockTransferById = async (
     const transfer = await stockTransferService.getStockTransferById(
       id,
       corporationId,
-      userId
+      userId,
     );
 
     if (!transfer) {
@@ -102,7 +101,7 @@ export const getStockTransferById = async (
 export const approveStockTransfer = async (
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) => {
   try {
     const { id } = stockTransferIdSchema.parse(req.params);
@@ -111,7 +110,7 @@ export const approveStockTransfer = async (
     const transfer = await stockTransferService.approveStockTransfer(
       id,
       corporationId,
-      userId
+      userId,
     );
 
     res.status(200).json({
@@ -127,7 +126,7 @@ export const approveStockTransfer = async (
 export const dispatchStockTransfer = async (
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) => {
   try {
     const { id } = stockTransferIdSchema.parse(req.params);
@@ -136,7 +135,7 @@ export const dispatchStockTransfer = async (
     const transfer = await stockTransferService.dispatchStockTransfer(
       id,
       corporationId,
-      userId
+      userId,
     );
 
     res.status(200).json({
@@ -152,7 +151,7 @@ export const dispatchStockTransfer = async (
 export const receiveStockTransfer = async (
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) => {
   try {
     const { id } = stockTransferIdSchema.parse(req.params);
@@ -161,7 +160,7 @@ export const receiveStockTransfer = async (
     const transfer = await stockTransferService.receiveStockTransfer(
       id,
       corporationId,
-      userId
+      userId,
     );
 
     res.status(200).json({
@@ -177,7 +176,7 @@ export const receiveStockTransfer = async (
 export const rejectStockTransfer = async (
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) => {
   try {
     const { id } = stockTransferIdSchema.parse(req.params);
@@ -188,7 +187,7 @@ export const rejectStockTransfer = async (
       id,
       data,
       corporationId,
-      userId
+      userId,
     );
 
     res.status(200).json({
@@ -204,7 +203,7 @@ export const rejectStockTransfer = async (
 export const cancelStockTransfer = async (
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) => {
   try {
     const { id } = stockTransferIdSchema.parse(req.params);
@@ -213,7 +212,7 @@ export const cancelStockTransfer = async (
     const transfer = await stockTransferService.cancelStockTransfer(
       id,
       corporationId,
-      userId
+      userId,
     );
 
     res.status(200).json({

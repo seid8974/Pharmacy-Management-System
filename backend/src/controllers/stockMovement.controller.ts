@@ -13,7 +13,7 @@ function getUserInfo(req: Request) {
 
   return {
     userId: user.id,
-    corporationId: user.corporationId,
+    corporationId: req.organizationId!,
   };
 }
 

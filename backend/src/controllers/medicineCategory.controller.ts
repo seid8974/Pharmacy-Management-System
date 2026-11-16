@@ -6,7 +6,7 @@ import {
 } from "../schemas/medicineCategory.schema";
 
 const getCorporationId = (req: Request): string | null => {
-  return req.authSession?.user.corporationId ?? null;
+  return req.organizationId ?? null;
 };
 
 // Create category

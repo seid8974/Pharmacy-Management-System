@@ -1,3 +1,4 @@
+
 import type { Request, Response, NextFunction } from "express";
 import prisma from "../config/prisma";
 
@@ -5,28 +6,45 @@ export const requireRoles = (...allowedRoles: string[]) => {
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
       const userId = req.authSession?.user.id;
+      const organizationId = req.organizationId;
 
-      if (!userId) {
+      if (!userId || !organizationId) {
         return res.status(401).json({
-          message: "Unauthorized. Please log in.",
+          message: "Authentication and active organization are required.",
         });
       }
 
-      const userRoles = await prisma.userRole.findMany({
+      const membership = await prisma.member.findUnique({
         where: {
-          userId,
+          organizationId_userId: {
+            organizationId,
+            userId,
+          },
         },
-        include: {
+      });
+
+      if (!membership) {
+        return res.status(403).json({
+          message: "You are not a member of this organization.",
+        });
+      }
+
+      const memberRoles = await prisma.memberRole.findMany({
+        where: {
+          memberId: membership.id,
+        },
+        select: {
           role: true,
         },
       });
 
-      const assignedRoles = userRoles.map(
-        (userRole) => userRole.role.name
-      );
+      const assignedRoles = new Set([
+        membership.role,
+        ...memberRoles.map((item) => item.role),
+      ]);
 
       const hasRole = allowedRoles.some((role) =>
-        assignedRoles.includes(role)
+        assignedRoles.has(role)
       );
 
       if (!hasRole) {
@@ -36,9 +54,9 @@ export const requireRoles = (...allowedRoles: string[]) => {
         });
       }
 
-      next();
+      return next();
     } catch (error) {
-      next(error);
+      return next(error);
     }
   };
 };

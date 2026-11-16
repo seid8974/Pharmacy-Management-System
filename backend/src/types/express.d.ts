@@ -4,6 +4,8 @@ declare global {
   namespace Express {
     interface Request {
       authSession?: typeof auth.$Infer.Session;
+      organizationId?: string;
+      memberBranchId?: string | null;
     }
   }
 }

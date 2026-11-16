@@ -9,7 +9,7 @@ import {
 // Create a new user
 export const createUser = async (req: Request, res: Response) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res.status(403).json({
@@ -35,7 +35,7 @@ export const createUser = async (req: Request, res: Response) => {
 // Get all users
 export const getAllUsers = async (req: Request, res: Response) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res.status(403).json({
@@ -59,7 +59,7 @@ export const getAllUsers = async (req: Request, res: Response) => {
 // Get one user
 export const getUserById = async (req: Request, res: Response) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res.status(403).json({
@@ -88,7 +88,7 @@ export const getUserById = async (req: Request, res: Response) => {
 // Update user
 export const updateUser = async (req: Request, res: Response) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res.status(403).json({
@@ -120,7 +120,7 @@ export const updateUser = async (req: Request, res: Response) => {
 // Assign role to user
 export const assignRole = async (req: Request, res: Response) => {
   try {
-    const corporationId = req.authSession?.user.corporationId;
+    const corporationId = req.organizationId;
 
     if (!corporationId) {
       return res.status(403).json({
