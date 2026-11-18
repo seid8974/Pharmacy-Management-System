@@ -1418,8 +1418,8 @@ model OrganizationRole {
 
   role             String
   permission       String
-  roleDefinitionId String
-  roleDefinition   OrganizationRoleDefinition @relation(fields: [roleDefinitionId], references: [id], onDelete: Cascade)
+  roleDefinitionId String?
+  roleDefinition   OrganizationRoleDefinition? @relation(fields: [roleDefinitionId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

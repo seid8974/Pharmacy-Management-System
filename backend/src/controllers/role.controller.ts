@@ -1,13 +1,26 @@
-
-import { Request, Response } from "express";
+import type { Request, Response } from "express";
 import * as roleService from "../services/role.service";
+import { createRoleSchema, updateRoleSchema } from "../schemas/role.schema";
+
+const getStatusCode = (message: string) => {
+  if (message === "Role not found") return 404;
+
+  if (
+    message.includes("already exists") ||
+    message.includes("Invalid permissions") ||
+    message.includes("System role") ||
+    message.includes("Cannot delete")
+  ) {
+    return 400;
+  }
+
+  return 500;
+};
 
 export const getAllRoles = async (req: Request, res: Response) => {
   try {
     if (!req.organizationId) {
-      return res.status(403).json({
-        message: "No active organization found",
-      });
+      return res.status(403).json({ message: "No active organization found" });
     }
 
     const roles = await roleService.getAllRoles(req.organizationId);
@@ -26,9 +39,7 @@ export const getAllRoles = async (req: Request, res: Response) => {
 export const getRoleById = async (req: Request, res: Response) => {
   try {
     if (!req.organizationId) {
-      return res.status(403).json({
-        message: "No active organization found",
-      });
+      return res.status(403).json({ message: "No active organization found" });
     }
 
     const role = await roleService.getRoleById(
@@ -37,22 +48,17 @@ export const getRoleById = async (req: Request, res: Response) => {
     );
 
     return res.status(200).json({
-      message: "Organization role retrieved successfully",
+      message: "Role retrieved successfully",
       data: role,
     });
   } catch (error: any) {
-    const status = error.message === "Role not found" ? 404 : 500;
-
-    return res.status(status).json({
+    return res.status(getStatusCode(error.message)).json({
       message: error.message || "Failed to retrieve role",
     });
   }
 };
 
-export const getAllPermissions = async (
-  _req: Request,
-  res: Response,
-) => {
+export const getAllPermissions = async (_req: Request, res: Response) => {
   try {
     const permissions = await roleService.getAllPermissions();
 
@@ -63,6 +69,106 @@ export const getAllPermissions = async (
   } catch (error: any) {
     return res.status(500).json({
       message: error.message || "Failed to retrieve permissions",
+    });
+  }
+};
+
+export const createRole = async (req: Request, res: Response) => {
+  try {
+    if (!req.organizationId) {
+      return res.status(403).json({ message: "No active organization found" });
+    }
+
+    const validation = createRoleSchema.safeParse(req.body);
+
+    if (!validation.success) {
+      return res.status(400).json({
+        message: "Invalid role data",
+        errors: validation.error.flatten(),
+      });
+    }
+
+    // const role = await roleService.createRole(
+    //   req.organizationId,
+    //   validation.data,
+    // );
+
+    const role = await roleService.createRole(req.organizationId, {
+      name: validation.data.name,
+      description: validation.data.description ?? null,
+      permissions: validation.data.permissions,
+    });
+
+    return res.status(201).json({
+      message: "Role created successfully",
+      data: role,
+    });
+  } catch (error: any) {
+    return res.status(getStatusCode(error.message)).json({
+      message: error.message || "Failed to create role",
+    });
+  }
+};
+
+export const updateRole = async (req: Request, res: Response) => {
+  try {
+    if (!req.organizationId) {
+      return res.status(403).json({ message: "No active organization found" });
+    }
+
+    const validation = updateRoleSchema.safeParse(req.body);
+
+    if (!validation.success) {
+      return res.status(400).json({
+        message: "Invalid role data",
+        errors: validation.error.flatten(),
+      });
+    }
+
+    const role = await roleService.updateRole(
+      req.organizationId,
+      req.params.id as string,
+      {
+        ...(validation.data.name !== undefined
+          ? { name: validation.data.name }
+          : {}),
+        ...(validation.data.description !== undefined
+          ? { description: validation.data.description }
+          : {}),
+        ...(validation.data.permissions !== undefined
+          ? { permissions: validation.data.permissions }
+          : {}),
+      },
+    );
+    return res.status(200).json({
+      message: "Role updated successfully",
+      data: role,
+    });
+  } catch (error: any) {
+    return res.status(getStatusCode(error.message)).json({
+      message: error.message || "Failed to update role",
+    });
+  }
+};
+
+export const deleteRole = async (req: Request, res: Response) => {
+  try {
+    if (!req.organizationId) {
+      return res.status(403).json({ message: "No active organization found" });
+    }
+
+    const result = await roleService.deleteRole(
+      req.organizationId,
+      req.params.id as string,
+    );
+
+    return res.status(200).json({
+      message: "Role deleted successfully",
+      data: result,
+    });
+  } catch (error: any) {
+    return res.status(getStatusCode(error.message)).json({
+      message: error.message || "Failed to delete role",
     });
   }
 };

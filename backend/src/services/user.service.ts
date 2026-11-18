@@ -8,13 +8,13 @@ import {
 import { Prisma } from "@prisma/client";
 import { randomUUID } from "crypto";
 
-const ALLOWED_ROLES = [
-  "HQ_ADMIN",
-  "BRANCH_MANAGER",
-  "PHARMACIST",
-  "CASHIER",
-  "INVENTORY_MANAGER",
-];
+// const ALLOWED_ROLES = [
+//   "HQ_ADMIN",
+//   "BRANCH_MANAGER",
+//   "PHARMACIST",
+//   "CASHIER",
+//   "INVENTORY_MANAGER",
+// ];
 
 const userSelect = {
   id: true,
@@ -56,12 +56,15 @@ export const createUser = async (
   }
 
   // 2. Validate the selected role.
-  const role = await prisma.role.findUnique({
-    where: { id: data.roleId },
+  const role = await prisma.organizationRoleDefinition.findFirst({
+    where: {
+      id: data.roleId,
+      organizationId: corporationId,
+    },
   });
 
-  if (!role || !ALLOWED_ROLES.includes(role.name)) {
-    throw new Error("Invalid staff role");
+  if (!role) {
+    throw new Error("Role not found in this organization");
   }
 
   const roleDefinition = await prisma.organizationRoleDefinition.findUnique({
@@ -129,12 +132,19 @@ export const createUser = async (
       },
     });
 
-    await tx.userRole.create({
-      data: {
-        userId: user.id,
-        roleId: data.roleId,
-      },
+    // Maintain the legacy UserRole record only for predefined roles.
+    const legacyRole = await tx.role.findFirst({
+      where: { name: role.name },
     });
+
+    if (legacyRole) {
+      await tx.userRole.create({
+        data: {
+          userId: user.id,
+          roleId: legacyRole.id,
+        },
+      });
+    }
 
     const member = await tx.member.create({
       data: {
@@ -153,7 +163,7 @@ export const createUser = async (
         id: randomUUID(),
         memberId: member.id,
         role: role.name,
-        roleDefinitionId: roleDefinition.id,
+        roleDefinitionId: role.id,
       },
     });
 
@@ -292,25 +302,15 @@ export const assignRole = async (
     throw new Error("User not found");
   }
 
-  const role = await prisma.role.findUnique({
-    where: { id: data.roleId },
-  });
-
-  if (!role || !ALLOWED_ROLES.includes(role.name)) {
-    throw new Error("Invalid staff role");
-  }
-
-  const roleDefinition = await prisma.organizationRoleDefinition.findUnique({
+  const role = await prisma.organizationRoleDefinition.findFirst({
     where: {
-      organizationId_name: {
-        organizationId: corporationId,
-        name: role.name,
-      },
+      id: data.roleId,
+      organizationId: corporationId,
     },
   });
 
-  if (!roleDefinition) {
-    throw new Error("Role definition not found in this organization");
+  if (!role) {
+    throw new Error("Role not found in this organization");
   }
 
   if (role.name !== "HQ_ADMIN" && !user.branchId) {
@@ -347,7 +347,7 @@ export const assignRole = async (
     });
 
     // Create the organization-scoped assignment.
-    await tx.memberRole.upsert({
+    await prisma.memberRole.upsert({
       where: {
         memberId_role: {
           memberId: membership.id,
@@ -355,13 +355,13 @@ export const assignRole = async (
         },
       },
       update: {
-        roleDefinitionId: roleDefinition.id,
+        roleDefinitionId: role.id,
       },
       create: {
         id: randomUUID(),
         memberId: membership.id,
         role: role.name,
-        roleDefinitionId: roleDefinition.id,
+        roleDefinitionId: role.id,
       },
     });
   });
