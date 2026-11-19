@@ -7,6 +7,43 @@ type Tx = Prisma.TransactionClient;
 
 const decimal = (value: number | string) => new Prisma.Decimal(String(value));
 
+const allocateProportionally = (
+  amount: Prisma.Decimal,
+  weights: Prisma.Decimal[],
+): Prisma.Decimal[] => {
+  const totalWeight = weights.reduce(
+    (sum, weight) => sum.add(weight),
+    decimal(0),
+  );
+
+  if (amount.isZero()) {
+    return weights.map(() => decimal(0));
+  }
+
+  if (!totalWeight.gt(0)) {
+    throw new Error("Cannot allocate an amount across zero-value items.");
+  }
+
+  let allocated = decimal(0);
+
+  return weights.map((weight, index) => {
+    // Give the final allocation the remaining amount.
+    // This prevents rounding differences.
+    if (index === weights.length - 1) {
+      return amount.sub(allocated).toDecimalPlaces(2);
+    }
+
+    const share = amount
+      .mul(weight)
+      .div(totalWeight)
+      .toDecimalPlaces(2, Prisma.Decimal.ROUND_DOWN);
+
+    allocated = allocated.add(share);
+
+    return share;
+  });
+};
+
 const makeNumber = (prefix: string) =>
   `${prefix}-${Date.now()}-${randomUUID().slice(0, 8).toUpperCase()}`;
 
@@ -100,13 +137,16 @@ export const createSale = async (
       const preparedItems: {
         medicineId: string;
         quantity: number;
-        unitPrice: Prisma.Decimal;
         itemDiscount: Prisma.Decimal;
         lineNet: Prisma.Decimal;
         taxRate: Prisma.Decimal;
         batches: {
           id: string;
           quantity: number;
+          unitPrice: Prisma.Decimal;
+          gross: Prisma.Decimal;
+          discount: Prisma.Decimal;
+          totalPrice: Prisma.Decimal;
         }[];
       }[] = [];
 
@@ -151,7 +191,7 @@ export const createSale = async (
           );
         }
 
-        // FEFO: earliest expiry first
+        // FEFO: earliest expiry first.
         const batches = await tx.inventoryBatch.findMany({
           where: {
             branchId,
@@ -173,39 +213,16 @@ export const createSale = async (
           );
         }
 
-        const firstBatch = batches[0];
-
-        if (!firstBatch) {
-          throw new Error(
-            `No available stock batch for ${medicine.genericName}.`,
-          );
-        }
-
-        const unitPrice = decimal(
-          firstBatch.sellingPrice?.toString() ?? medicine.price.toString(),
-        );
-
-        const gross = unitPrice.mul(item.quantity);
-        const itemDiscount = decimal(item.discount);
-
-        if (itemDiscount.gt(gross)) {
-          throw new Error(
-            `Discount exceeds the value of ${medicine.genericName}.`,
-          );
-        }
-
-        const lineNet = gross.sub(itemDiscount);
-
-        const taxRate = medicine.taxRate?.isActive
-          ? decimal(medicine.taxRate.rate.toString())
-          : decimal(0);
-
-        // Calculate how much stock will be taken from each batch.
+        // Allocate requested quantity using FEFO.
         let remaining = item.quantity;
 
         const allocations: {
           id: string;
           quantity: number;
+          unitPrice: Prisma.Decimal;
+          gross: Prisma.Decimal;
+          discount: Prisma.Decimal;
+          totalPrice: Prisma.Decimal;
         }[] = [];
 
         for (const batch of batches) {
@@ -213,25 +230,74 @@ export const createSale = async (
 
           const quantity = Math.min(batch.quantity, remaining);
 
+          // Each batch uses its own selling price.
+          const unitPrice = decimal(
+            batch.sellingPrice?.toString() ?? medicine.price.toString(),
+          );
+
+          const gross = unitPrice.mul(quantity).toDecimalPlaces(2);
+
           allocations.push({
             id: batch.id,
             quantity,
+            unitPrice,
+            gross,
+            discount: decimal(0),
+            totalPrice: gross,
           });
 
           remaining -= quantity;
         }
 
+        // Calculate total gross across all allocated batches.
+        const grossTotal = allocations.reduce(
+          (sum, allocation) => sum.add(allocation.gross),
+          decimal(0),
+        );
+
+        const itemDiscount = decimal(item.discount);
+
+        if (itemDiscount.gt(grossTotal)) {
+          throw new Error(
+            `Discount exceeds the value of ${medicine.genericName}.`,
+          );
+        }
+
+        // Distribute item discount proportionally by batch value.
+        const batchDiscounts = allocateProportionally(
+          itemDiscount,
+          allocations.map((allocation) => allocation.gross),
+        );
+
+        allocations.forEach((allocation, index) => {
+          const batchDiscount = batchDiscounts[index];
+
+          if (!batchDiscount) {
+            throw new Error("Unable to calculate batch discount.");
+          }
+
+          allocation.discount = batchDiscount;
+          allocation.totalPrice = allocation.gross
+            .sub(batchDiscount)
+            .toDecimalPlaces(2);
+        });
+
+        const lineNet = grossTotal.sub(itemDiscount).toDecimalPlaces(2);
+
+        const taxRate = medicine.taxRate?.isActive
+          ? decimal(medicine.taxRate.rate.toString())
+          : decimal(0);
+
         preparedItems.push({
           medicineId: medicine.id,
           quantity: item.quantity,
-          unitPrice,
           itemDiscount,
           lineNet,
           taxRate,
           batches: allocations,
         });
 
-        subtotal = subtotal.add(gross);
+        subtotal = subtotal.add(grossTotal);
         itemDiscountTotal = itemDiscountTotal.add(itemDiscount);
         netBeforeSaleDiscount = netBeforeSaleDiscount.add(lineNet);
       }
@@ -248,19 +314,25 @@ export const createSale = async (
       }
 
       // 6. Calculate tax after both discounts
+
+      // 6. Calculate tax after both discounts
       let taxAmount = decimal(0);
 
-      for (const item of preparedItems) {
-        let allocatedDiscount = decimal(0);
+      const saleDiscountAllocations = allocateProportionally(
+        saleDiscount,
+        preparedItems.map((item) => item.lineNet),
+      );
 
-        if (netBeforeSaleDiscount.gt(0)) {
-          allocatedDiscount = saleDiscount
-            .mul(item.lineNet)
-            .div(netBeforeSaleDiscount)
-            .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+      for (const [index, item] of preparedItems.entries()) {
+        const allocatedDiscount = saleDiscountAllocations[index];
+
+        if (!allocatedDiscount) {
+          throw new Error("Unable to calculate sale discount allocation.");
         }
 
-        const taxableAmount = item.lineNet.sub(allocatedDiscount);
+        const taxableAmount = item.lineNet
+          .sub(allocatedDiscount)
+          .toDecimalPlaces(2);
 
         const itemTax = taxableAmount
           .mul(item.taxRate)
@@ -269,6 +341,8 @@ export const createSale = async (
 
         taxAmount = taxAmount.add(itemTax);
       }
+
+      taxAmount = taxAmount.toDecimalPlaces(2);
 
       const totalDiscount = itemDiscountTotal.add(saleDiscount);
 
@@ -346,17 +420,9 @@ export const createSale = async (
               medicineId: item.medicineId,
               batchId: allocation.id,
               quantity: allocation.quantity,
-              unitPrice: item.unitPrice,
-              discount: item.itemDiscount
-                .mul(allocation.quantity)
-                .div(item.quantity)
-                .toDecimalPlaces(2),
-              totalPrice: item.unitPrice
-                .mul(allocation.quantity)
-                .sub(
-                  item.itemDiscount.mul(allocation.quantity).div(item.quantity),
-                )
-                .toDecimalPlaces(2),
+              unitPrice: allocation.unitPrice,
+              discount: allocation.discount,
+              totalPrice: allocation.totalPrice,
             },
           });
 

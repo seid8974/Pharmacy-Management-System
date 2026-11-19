@@ -1,3 +1,4 @@
+
 import prisma from "../config/prisma";
 import type { InventoryQueryInput } from "../schemas/inventory.schema";
 
@@ -6,31 +7,89 @@ async function getInventoryAccess(
   corporationId: string,
   requestedBranchId?: string,
 ) {
-  const userRoles = await prisma.userRole.findMany({
-    where: { userId },
-    include: { role: true },
+  const membership = await prisma.member.findUnique({
+    where: {
+      organizationId_userId: {
+        organizationId: corporationId,
+        userId,
+      },
+    },
+    include: {
+      memberRoles: {
+        select: {
+          role: true,
+          roleDefinition: {
+            select: { name: true },
+          },
+        },
+      },
+    },
   });
 
-  const isHQAdmin = userRoles.some((item) => item.role.name === "HQ_ADMIN");
-
-  if (isHQAdmin) {
-    return requestedBranchId ? { branchId: requestedBranchId } : {};
+  if (!membership) {
+    throw new Error("You are not a member of this organization.");
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { branchId: true },
-  });
+  const assignedRoles = new Set([
+    membership.role,
+    ...membership.memberRoles.flatMap((item) => [
+      item.role,
+      item.roleDefinition.name,
+    ]),
+  ]);
 
-  if (!user?.branchId) {
+  const isHQAdmin = assignedRoles.has("HQ_ADMIN");
+
+  if (isHQAdmin) {
+    if (requestedBranchId) {
+      const branch = await prisma.branch.findFirst({
+        where: {
+          id: requestedBranchId,
+          corporationId,
+          isActive: true,
+        },
+        select: { id: true },
+      });
+
+      if (!branch) {
+        throw new Error("Branch not found or unavailable.");
+      }
+    }
+
+    return {
+      isHQAdmin: true,
+      branchId: requestedBranchId ?? null,
+    };
+  }
+
+  if (!membership.branchId) {
     throw new Error("You are not assigned to a branch.");
   }
 
-  if (requestedBranchId && requestedBranchId !== user.branchId) {
+  if (
+    requestedBranchId &&
+    requestedBranchId !== membership.branchId
+  ) {
     throw new Error("You cannot access another branch's inventory.");
   }
 
-  return { branchId: user.branchId };
+  const branch = await prisma.branch.findFirst({
+    where: {
+      id: membership.branchId,
+      corporationId,
+      isActive: true,
+    },
+    select: { id: true },
+  });
+
+  if (!branch) {
+    throw new Error("Your assigned branch is unavailable.");
+  }
+
+  return {
+    isHQAdmin: false,
+    branchId: branch.id,
+  };
 }
 
 export const getAllInventory = async (
@@ -38,11 +97,15 @@ export const getAllInventory = async (
   corporationId: string,
   userId: string,
 ) => {
-  const access = await getInventoryAccess(userId, corporationId, data.branchId);
+  const access = await getInventoryAccess(
+    userId,
+    corporationId,
+    data.branchId,
+  );
 
   const inventory = await prisma.inventory.findMany({
     where: {
-      ...access,
+      ...(access.branchId ? { branchId: access.branchId } : {}),
       ...(data.medicineId ? { medicineId: data.medicineId } : {}),
       branch: { corporationId },
       medicine: { corporationId },
@@ -61,7 +124,6 @@ export const getAllInventory = async (
   }
 
   const branchIds = [...new Set(inventory.map((item) => item.branchId))];
-
   const medicineIds = [...new Set(inventory.map((item) => item.medicineId))];
 
   const batches = await prisma.inventoryBatch.findMany({
@@ -111,7 +173,7 @@ export const getInventoryById = async (
     inventory.branchId,
   );
 
-  if ("branchId" in access && access.branchId !== inventory.branchId) {
+  if (access.branchId && access.branchId !== inventory.branchId) {
     return null;
   }
 
@@ -136,11 +198,15 @@ export const getLowStockInventory = async (
   corporationId: string,
   userId: string,
 ) => {
-  const access = await getInventoryAccess(userId, corporationId, data.branchId);
+  const access = await getInventoryAccess(
+    userId,
+    corporationId,
+    data.branchId,
+  );
 
   const inventory = await prisma.inventory.findMany({
     where: {
-      ...access,
+      ...(access.branchId ? { branchId: access.branchId } : {}),
       ...(data.medicineId ? { medicineId: data.medicineId } : {}),
       branch: { corporationId },
       medicine: { corporationId },
@@ -154,7 +220,9 @@ export const getLowStockInventory = async (
     },
   });
 
-  return inventory.filter((item) => item.stockQuantity <= item.minimumStock);
+  return inventory.filter(
+    (item) => item.stockQuantity <= item.minimumStock,
+  );
 };
 
 export const getInventoryByMedicine = async (
@@ -162,5 +230,9 @@ export const getInventoryByMedicine = async (
   corporationId: string,
   userId: string,
 ) => {
-  return getAllInventory({ medicineId }, corporationId, userId);
+  return getAllInventory(
+    { medicineId },
+    corporationId,
+    userId,
+  );
 };

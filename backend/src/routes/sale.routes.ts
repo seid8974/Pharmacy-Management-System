@@ -1,20 +1,14 @@
 import { Router } from "express";
+
 import { authenticate } from "../middlewares/auth.middleware";
-import { requireRoles } from "../middlewares/role.middleware";
+import { requirePermissions } from "../middlewares/permission.middleware";
+
 import * as controller from "../controllers/sale.controller";
 
 const router = Router();
 
 router.use(authenticate);
-
-router.use(
-  requireRoles(
-    "HQ_ADMIN",
-    "BRANCH_MANAGER",
-    "PHARMACIST",
-    "CASHIER",
-  ),
-);
+router.use(requirePermissions("MANAGE_SALES"));
 
 router.post("/", controller.createSale);
 router.get("/", controller.getSales);

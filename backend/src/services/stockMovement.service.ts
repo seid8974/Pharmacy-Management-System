@@ -1,32 +1,97 @@
+
 import prisma from "../config/prisma";
 import type { StockMovementQueryInput } from "../schemas/stockMovement.schema";
 
-async function getMovementAccess(userId: string, requestedBranchId?: string) {
-  const userRoles = await prisma.userRole.findMany({
-    where: { userId },
-    include: { role: true },
+async function getMovementAccess(
+  userId: string,
+  corporationId: string,
+  requestedBranchId?: string,
+) {
+  const membership = await prisma.member.findUnique({
+    where: {
+      organizationId_userId: {
+        organizationId: corporationId,
+        userId,
+      },
+    },
+    include: {
+      memberRoles: {
+        select: {
+          role: true,
+          roleDefinition: {
+            select: { name: true },
+          },
+        },
+      },
+    },
   });
 
-  const isHQAdmin = userRoles.some((item) => item.role.name === "HQ_ADMIN");
-
-  if (isHQAdmin) {
-    return requestedBranchId ? { branchId: requestedBranchId } : {};
+  if (!membership) {
+    throw new Error("You are not a member of this organization.");
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { branchId: true },
-  });
+  const assignedRoles = new Set([
+    membership.role,
+    ...membership.memberRoles.flatMap((item) => [
+      item.role,
+      item.roleDefinition.name,
+    ]),
+  ]);
 
-  if (!user?.branchId) {
+  const isHQAdmin = assignedRoles.has("HQ_ADMIN");
+
+  if (isHQAdmin) {
+    if (requestedBranchId) {
+      const branch = await prisma.branch.findFirst({
+        where: {
+          id: requestedBranchId,
+          corporationId,
+          isActive: true,
+        },
+        select: { id: true },
+      });
+
+      if (!branch) {
+        throw new Error("Branch not found or unavailable.");
+      }
+    }
+
+    return {
+      isHQAdmin: true,
+      branchId: requestedBranchId ?? null,
+    };
+  }
+
+  if (!membership.branchId) {
     throw new Error("You are not assigned to a branch.");
   }
 
-  if (requestedBranchId && requestedBranchId !== user.branchId) {
-    throw new Error("You cannot access another branch's stock movements.");
+  if (
+    requestedBranchId &&
+    requestedBranchId !== membership.branchId
+  ) {
+    throw new Error(
+      "You cannot access another branch's stock movements.",
+    );
   }
 
-  return { branchId: user.branchId };
+  const branch = await prisma.branch.findFirst({
+    where: {
+      id: membership.branchId,
+      corporationId,
+      isActive: true,
+    },
+    select: { id: true },
+  });
+
+  if (!branch) {
+    throw new Error("Your assigned branch is unavailable.");
+  }
+
+  return {
+    isHQAdmin: false,
+    branchId: branch.id,
+  };
 }
 
 export const getAllStockMovements = async (
@@ -38,10 +103,14 @@ export const getAllStockMovements = async (
     throw new Error("Start date cannot be after end date.");
   }
 
-  const access = await getMovementAccess(userId, data.branchId);
+  const access = await getMovementAccess(
+    userId,
+    corporationId,
+    data.branchId,
+  );
 
   const where = {
-    ...access,
+    ...(access.branchId ? { branchId: access.branchId } : {}),
     ...(data.medicineId ? { medicineId: data.medicineId } : {}),
     ...(data.type ? { type: data.type } : {}),
     branch: { corporationId },
@@ -108,9 +177,13 @@ export const getStockMovementById = async (
     return null;
   }
 
-  const access = await getMovementAccess(userId, movement.branchId);
+  const access = await getMovementAccess(
+    userId,
+    corporationId,
+    movement.branchId,
+  );
 
-  if ("branchId" in access && access.branchId !== movement.branchId) {
+  if (access.branchId && access.branchId !== movement.branchId) {
     return null;
   }
 

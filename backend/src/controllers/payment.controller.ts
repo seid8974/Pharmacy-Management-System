@@ -1,6 +1,55 @@
 import type { Request, Response, NextFunction } from "express";
+import prisma from "../config/prisma";
 import { createPaymentSchema } from "../schemas/payment.schema";
 import * as paymentService from "../services/payment.service";
+
+// Check all assigned organization roles.
+const isHQAdmin = async (req: Request): Promise<boolean> => {
+  const userId = req.authSession?.user.id;
+  const organizationId = req.organizationId;
+
+  if (!userId || !organizationId) return false;
+
+  const membership = await prisma.member.findUnique({
+    where: {
+      organizationId_userId: {
+        organizationId,
+        userId,
+      },
+    },
+    include: {
+      memberRoles: {
+        select: {
+          role: true,
+          roleDefinition: {
+            select: { name: true },
+          },
+        },
+      },
+    },
+  });
+
+  if (!membership) return false;
+
+  const assignedRoles = new Set([
+    membership.role,
+    ...membership.memberRoles.flatMap((item) => [
+      item.role,
+      item.roleDefinition.name,
+    ]),
+  ]);
+
+  return assignedRoles.has("HQ_ADMIN");
+};
+
+// Determine permitted branch scope.
+const getBranchScope = async (
+  req: Request,
+): Promise<string | undefined | null> => {
+  if (await isHQAdmin(req)) return undefined;
+
+  return req.memberBranchId ?? null;
+};
 
 export const addPayment = async (
   req: Request,
@@ -17,11 +66,19 @@ export const addPayment = async (
       });
     }
 
+    const branchScope = await getBranchScope(req);
+
+    if (branchScope === null) {
+      return res.status(403).json({
+        message: "You must be assigned to a branch to record payments.",
+      });
+    }
+
     const payment = await paymentService.addPayment(
       req.params.saleId as string,
       req.organizationId!,
       parsed.data,
-      req.memberBranchId ?? undefined,
+      branchScope,
     );
 
     return res.status(201).json({
@@ -39,10 +96,18 @@ export const getSalePayments = async (
   next: NextFunction,
 ) => {
   try {
+    const branchScope = await getBranchScope(req);
+
+    if (branchScope === null) {
+      return res.status(403).json({
+        message: "You must be assigned to a branch to view payments.",
+      });
+    }
+
     const payments = await paymentService.getSalePayments(
       req.params.saleId as string,
       req.organizationId!,
-      req.memberBranchId ?? undefined,
+      branchScope,
     );
 
     return res.status(200).json({

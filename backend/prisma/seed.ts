@@ -1,9 +1,9 @@
 import { PrismaClient } from "@prisma/client";
+import { randomUUID } from "node:crypto";
 
 const prisma = new PrismaClient();
 
 async function main() {
-  
   // Initial system roles
   const roles = [
     {
@@ -99,7 +99,6 @@ async function main() {
       "MANAGE_INVENTORY",
       "MANAGE_PURCHASES",
     ],
-
   };
 
   for (const [roleName, permissionNames] of Object.entries(rolePermissions)) {
@@ -131,6 +130,64 @@ async function main() {
       });
     }
   }
+
+  // ==========================================
+  // SYNC SYSTEM ROLES WITH BETTER AUTH ORGANIZATIONS
+  // ==========================================
+
+  const organizations = await prisma.organization.findMany({
+    select: { id: true },
+  });
+
+  for (const organization of organizations) {
+    for (const [roleName, permissionNames] of Object.entries(rolePermissions)) {
+      // Create or update the organization role definition.
+      const roleDefinition = await prisma.organizationRoleDefinition.upsert({
+        where: {
+          organizationId_name: {
+            organizationId: organization.id,
+            name: roleName,
+          },
+        },
+        update: {
+          description: roles.find((role) => role.name === roleName)
+            ?.description,
+          isSystem: true,
+        },
+        create: {
+          organizationId: organization.id,
+          name: roleName,
+          description: roles.find((role) => role.name === roleName)
+            ?.description,
+          isSystem: true,
+        },
+      });
+
+      // Add the permissions to the Better Auth organization role.
+      for (const permissionName of permissionNames) {
+        await prisma.organizationRole.upsert({
+          where: {
+            roleDefinitionId_permission: {
+              roleDefinitionId: roleDefinition.id,
+              permission: permissionName,
+            },
+          },
+          update: {
+            role: roleName,
+          },
+          create: {
+            id: randomUUID(),
+            organizationId: organization.id,
+            role: roleName,
+            permission: permissionName,
+            roleDefinitionId: roleDefinition.id,
+          },
+        });
+      }
+    }
+  }
+
+  console.log("Better Auth organization roles and permissions synchronized!");
 
   console.log("Roles and permissions seeded successfully!");
 }

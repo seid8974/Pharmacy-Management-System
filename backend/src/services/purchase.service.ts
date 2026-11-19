@@ -1,6 +1,8 @@
+
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "../config/prisma";
+
 import type {
   CreatePurchaseInput,
   CreatePurchasePaymentInput,
@@ -8,32 +10,102 @@ import type {
   UpdatePurchaseInput,
 } from "../schemas/purchase.schema";
 
-// Create a new purchase
+// ==========================================
+// PURCHASE ACCESS
+// ==========================================
+
+// Supports both the main Prisma client and transaction client.
+type PurchaseAccessDb = Pick<typeof prisma, "member" | "branch">;
+
+const getPurchaseAccess = async (
+  db: PurchaseAccessDb,
+  corporationId: string,
+  userId: string,
+) => {
+  const membership = await db.member.findUnique({
+    where: {
+      organizationId_userId: {
+        organizationId: corporationId,
+        userId,
+      },
+    },
+    include: {
+      memberRoles: {
+        select: {
+          role: true,
+          roleDefinition: {
+            select: { name: true },
+          },
+        },
+      },
+    },
+  });
+
+  if (!membership) {
+    throw new Error("You are not a member of this organization.");
+  }
+
+  const assignedRoles = new Set([
+    membership.role,
+    ...membership.memberRoles.flatMap((item) => [
+      item.role,
+      item.roleDefinition.name,
+    ]),
+  ]);
+
+  const isHQAdmin = assignedRoles.has("HQ_ADMIN");
+
+  if (isHQAdmin) {
+    return {
+      isHQAdmin: true,
+      branchId: null as string | null,
+    };
+  }
+
+  if (!membership.branchId) {
+    throw new Error("You are not assigned to a branch.");
+  }
+
+  const branch = await db.branch.findFirst({
+    where: {
+      id: membership.branchId,
+      corporationId,
+      isActive: true,
+    },
+    select: { id: true },
+  });
+
+  if (!branch) {
+    throw new Error("Your assigned branch is unavailable.");
+  }
+
+  return {
+    isHQAdmin: false,
+    branchId: branch.id,
+  };
+};
+
+// ==========================================
+// CREATE PURCHASE
+// ==========================================
+
 export const createPurchase = async (
   data: CreatePurchaseInput,
   corporationId: string,
   userId: string,
 ) => {
-  // 1. Check the user's assigned roles
-  const userRoles = await prisma.userRole.findMany({
-    where: { userId },
-    include: { role: true },
-  });
+  const access = await getPurchaseAccess(
+    prisma,
+    corporationId,
+    userId,
+  );
 
-  const isHQAdmin = userRoles.some((item) => item.role.name === "HQ_ADMIN");
-
-  // 2. Check branch access
-  if (!isHQAdmin) {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-    });
-
-    if (!user?.branchId || user.branchId !== data.branchId) {
-      throw new Error("You are not allowed to access this branch.");
-    }
+  // Verify requested branch access.
+  if (!access.isHQAdmin && access.branchId !== data.branchId) {
+    throw new Error("You are not allowed to access this branch.");
   }
 
-  // 3. Check whether the branch belongs to this corporation
+  // Verify branch belongs to organization.
   const branch = await prisma.branch.findFirst({
     where: {
       id: data.branchId,
@@ -46,7 +118,7 @@ export const createPurchase = async (
     throw new Error("Branch not found or inactive.");
   }
 
-  // 4. Check whether the supplier belongs to this corporation
+  // Verify supplier.
   const supplier = await prisma.supplier.findFirst({
     where: {
       id: data.supplierId,
@@ -59,7 +131,7 @@ export const createPurchase = async (
     throw new Error("Supplier not found or inactive.");
   }
 
-  // 5. Check whether all medicines belong to this corporation
+  // Verify medicines.
   const medicineIds = data.items.map((item) => item.medicineId);
 
   const medicines = await prisma.medicine.findMany({
@@ -74,10 +146,12 @@ export const createPurchase = async (
     throw new Error("One or more medicines are invalid or inactive.");
   }
 
-  // 6. Calculate purchase subtotal
+  // Calculate subtotal.
   const subtotal = data.items.reduce(
     (total, item) =>
-      total.add(new Prisma.Decimal(item.unitCost).mul(item.quantity)),
+      total.add(
+        new Prisma.Decimal(item.unitCost).mul(item.quantity),
+      ),
     new Prisma.Decimal(0),
   );
 
@@ -90,10 +164,8 @@ export const createPurchase = async (
     throw new Error("Discount cannot exceed subtotal plus tax.");
   }
 
-  // 7. Generate purchase number
   const purchaseNumber = `PUR-${Date.now()}-${randomUUID().slice(0, 8)}`;
 
-  // 8. Save purchase and its items
   const purchase = await prisma.purchase.create({
     data: {
       purchaseNumber,
@@ -144,34 +216,26 @@ export const createPurchase = async (
   return purchase;
 };
 
-// Get all purchases
+// ==========================================
+// GET ALL PURCHASES
+// ==========================================
+
 export const getAllPurchases = async (
   corporationId: string,
   userId: string,
 ) => {
-  // Check user's role
-  const userRoles = await prisma.userRole.findMany({
-    where: { userId },
-    include: { role: true },
-  });
+  const access = await getPurchaseAccess(
+    prisma,
+    corporationId,
+    userId,
+  );
 
-  const isHQAdmin = userRoles.some((item) => item.role.name === "HQ_ADMIN");
-
-  // Check assigned branch for non-HQ admins
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { branchId: true },
-  });
-
-  if (!isHQAdmin && !user?.branchId) {
-    throw new Error("You are not assigned to a branch.");
-  }
-
-  // Retrieve purchases
   const purchases = await prisma.purchase.findMany({
     where: {
       corporationId,
-      ...(isHQAdmin ? {} : { branchId: user!.branchId! }),
+      ...(!access.isHQAdmin && {
+        branchId: access.branchId!,
+      }),
     },
     include: {
       supplier: true,
@@ -189,36 +253,28 @@ export const getAllPurchases = async (
   return purchases;
 };
 
-// Get a single purchase by ID
+// ==========================================
+// GET PURCHASE BY ID
+// ==========================================
+
 export const getPurchaseById = async (
   id: string,
   corporationId: string,
   userId: string,
 ) => {
-  // Check user's role
-  const userRoles = await prisma.userRole.findMany({
-    where: { userId },
-    include: { role: true },
-  });
+  const access = await getPurchaseAccess(
+    prisma,
+    corporationId,
+    userId,
+  );
 
-  const isHQAdmin = userRoles.some((item) => item.role.name === "HQ_ADMIN");
-
-  // Check assigned branch for non-HQ admins
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { branchId: true },
-  });
-
-  if (!isHQAdmin && !user?.branchId) {
-    throw new Error("You are not assigned to a branch.");
-  }
-
-  // Find purchase within the corporation and authorized branch
   const purchase = await prisma.purchase.findFirst({
     where: {
       id,
       corporationId,
-      ...(isHQAdmin ? {} : { branchId: user!.branchId! }),
+      ...(!access.isHQAdmin && {
+        branchId: access.branchId!,
+      }),
     },
     include: {
       supplier: true,
@@ -237,37 +293,29 @@ export const getPurchaseById = async (
   return purchase;
 };
 
-// Update a purchase
+// ==========================================
+// UPDATE PURCHASE
+// ==========================================
+
 export const updatePurchase = async (
   id: string,
   data: UpdatePurchaseInput,
   corporationId: string,
   userId: string,
 ) => {
-  // 1. Check user's role
-  const userRoles = await prisma.userRole.findMany({
-    where: { userId },
-    include: { role: true },
-  });
+  const access = await getPurchaseAccess(
+    prisma,
+    corporationId,
+    userId,
+  );
 
-  const isHQAdmin = userRoles.some((item) => item.role.name === "HQ_ADMIN");
-
-  // 2. Check assigned branch for non-HQ admins
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { branchId: true },
-  });
-
-  if (!isHQAdmin && !user?.branchId) {
-    throw new Error("You are not assigned to a branch.");
-  }
-
-  // 3. Find the purchase within the authorized scope
   const purchase = await prisma.purchase.findFirst({
     where: {
       id,
       corporationId,
-      ...(isHQAdmin ? {} : { branchId: user!.branchId! }),
+      ...(!access.isHQAdmin && {
+        branchId: access.branchId!,
+      }),
     },
   });
 
@@ -275,12 +323,10 @@ export const updatePurchase = async (
     throw new Error("Purchase not found.");
   }
 
-  // 4. Only DRAFT purchases can be updated
   if (purchase.status !== "DRAFT") {
     throw new Error("Only draft purchases can be updated.");
   }
 
-  // 5. Calculate updated totals
   const taxAmount =
     data.taxAmount !== undefined
       ? new Prisma.Decimal(data.taxAmount)
@@ -297,7 +343,6 @@ export const updatePurchase = async (
     throw new Error("Discount cannot exceed subtotal plus tax.");
   }
 
-  // 6. Update the purchase
   const updatedPurchase = await prisma.purchase.update({
     where: { id },
     data: {
@@ -330,36 +375,28 @@ export const updatePurchase = async (
   return updatedPurchase;
 };
 
-// Mark a purchase as ordered
+// ==========================================
+// ORDER PURCHASE
+// ==========================================
+
 export const orderPurchase = async (
   id: string,
   corporationId: string,
   userId: string,
 ) => {
-  // 1. Check user's role
-  const userRoles = await prisma.userRole.findMany({
-    where: { userId },
-    include: { role: true },
-  });
+  const access = await getPurchaseAccess(
+    prisma,
+    corporationId,
+    userId,
+  );
 
-  const isHQAdmin = userRoles.some((item) => item.role.name === "HQ_ADMIN");
-
-  // 2. Check assigned branch for non-HQ admins
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { branchId: true },
-  });
-
-  if (!isHQAdmin && !user?.branchId) {
-    throw new Error("You are not assigned to a branch.");
-  }
-
-  // 3. Find the purchase
   const purchase = await prisma.purchase.findFirst({
     where: {
       id,
       corporationId,
-      ...(isHQAdmin ? {} : { branchId: user!.branchId! }),
+      ...(!access.isHQAdmin && {
+        branchId: access.branchId!,
+      }),
     },
   });
 
@@ -367,12 +404,10 @@ export const orderPurchase = async (
     throw new Error("Purchase not found.");
   }
 
-  // 4. Only DRAFT purchases can be ordered
   if (purchase.status !== "DRAFT") {
     throw new Error("Only draft purchases can be ordered.");
   }
 
-  // 5. Update purchase status
   const updatedPurchase = await prisma.purchase.update({
     where: { id },
     data: {
@@ -391,7 +426,10 @@ export const orderPurchase = async (
   return updatedPurchase;
 };
 
-// Receive medicines from a supplier
+// ==========================================
+// RECEIVE PURCHASE
+// ==========================================
+
 export const receivePurchase = async (
   id: string,
   data: ReceivePurchaseInput,
@@ -399,30 +437,20 @@ export const receivePurchase = async (
   userId: string,
 ) => {
   return prisma.$transaction(async (tx) => {
-    // 1. Check user's role
-    const userRoles = await tx.userRole.findMany({
-      where: { userId },
-      include: { role: true },
-    });
+    // Use transaction client for authorization.
+    const access = await getPurchaseAccess(
+      tx,
+      corporationId,
+      userId,
+    );
 
-    const isHQAdmin = userRoles.some((item) => item.role.name === "HQ_ADMIN");
-
-    // 2. Check assigned branch
-    const user = await tx.user.findUnique({
-      where: { id: userId },
-      select: { branchId: true },
-    });
-
-    if (!isHQAdmin && !user?.branchId) {
-      throw new Error("You are not assigned to a branch.");
-    }
-
-    // 3. Find the purchase
     const purchase = await tx.purchase.findFirst({
       where: {
         id,
         corporationId,
-        ...(isHQAdmin ? {} : { branchId: user!.branchId! }),
+        ...(!access.isHQAdmin && {
+          branchId: access.branchId!,
+        }),
       },
       include: { items: true },
     });
@@ -438,14 +466,15 @@ export const receivePurchase = async (
       throw new Error("This purchase cannot receive medicines.");
     }
 
-    // 4. Prevent duplicate purchase item IDs in one request
-    const itemIds = data.items.map((item) => item.purchaseItemId);
+    // Prevent duplicate item IDs.
+    const itemIds = data.items.map(
+      (item) => item.purchaseItemId,
+    );
 
     if (new Set(itemIds).size !== itemIds.length) {
       throw new Error("Duplicate purchase items are not allowed.");
     }
 
-    // 5. Process each received item
     for (const receivedItem of data.items) {
       const purchaseItem = purchase.items.find(
         (item) => item.id === receivedItem.purchaseItemId,
@@ -464,12 +493,13 @@ export const receivePurchase = async (
         );
       }
 
-      // Do not receive expired medicines
       if (purchaseItem.expiryDate <= new Date()) {
-        throw new Error(`Batch ${purchaseItem.batchNumber} has expired.`);
+        throw new Error(
+          `Batch ${purchaseItem.batchNumber} has expired.`,
+        );
       }
 
-      // 6. Find an existing batch
+      // Find existing inventory batch.
       const existingBatch = await tx.inventoryBatch.findUnique({
         where: {
           branchId_medicineId_batchNumber: {
@@ -491,8 +521,8 @@ export const receivePurchase = async (
         );
       }
 
-      // 7. Create or increase the inventory batch
-      await tx.inventoryBatch.upsert({
+      // Create or increase inventory batch.
+      const batch = await tx.inventoryBatch.upsert({
         where: {
           branchId_medicineId_batchNumber: {
             branchId: purchase.branchId,
@@ -519,7 +549,7 @@ export const receivePurchase = async (
         },
       });
 
-      // 8. Update branch inventory summary
+      // Update inventory summary.
       await tx.inventory.upsert({
         where: {
           branchId_medicineId: {
@@ -539,7 +569,7 @@ export const receivePurchase = async (
         },
       });
 
-      // 9. Record stock movement
+      // Record stock movement.
       await tx.stockMovement.create({
         data: {
           type: "PURCHASE",
@@ -548,24 +578,11 @@ export const receivePurchase = async (
           notes: `Received from supplier: ${purchase.supplierId}`,
           branchId: purchase.branchId,
           medicineId: purchaseItem.medicineId,
-          batchId:
-            existingBatch?.id ??
-            (
-              await tx.inventoryBatch.findUniqueOrThrow({
-                where: {
-                  branchId_medicineId_batchNumber: {
-                    branchId: purchase.branchId,
-                    medicineId: purchaseItem.medicineId,
-                    batchNumber: purchaseItem.batchNumber,
-                  },
-                },
-                select: { id: true },
-              })
-            ).id,
+          batchId: batch.id,
         },
       });
 
-      // 10. Update received quantity
+      // Update received quantity.
       await tx.purchaseItem.update({
         where: { id: purchaseItem.id },
         data: {
@@ -576,7 +593,7 @@ export const receivePurchase = async (
       });
     }
 
-    // 11. Get the latest purchase item quantities
+    // Get updated purchase item quantities.
     const updatedItems = await tx.purchaseItem.findMany({
       where: { purchaseId: id },
     });
@@ -585,9 +602,11 @@ export const receivePurchase = async (
       (item) => item.receivedQuantity === item.quantity,
     );
 
-    const anyReceived = updatedItems.some((item) => item.receivedQuantity > 0);
+    const anyReceived = updatedItems.some(
+      (item) => item.receivedQuantity > 0,
+    );
 
-    // 12. Automatically update purchase status
+    // Update purchase status.
     const updatedPurchase = await tx.purchase.update({
       where: { id },
       data: {
@@ -611,38 +630,30 @@ export const receivePurchase = async (
   });
 };
 
-// Record a supplier payment
+// ==========================================
+// CREATE PURCHASE PAYMENT
+// ==========================================
+
 export const createPurchasePayment = async (
   purchaseId: string,
   data: CreatePurchasePaymentInput,
   corporationId: string,
   userId: string,
 ) => {
-  // 1. Check user's role
-  const userRoles = await prisma.userRole.findMany({
-    where: { userId },
-    include: { role: true },
-  });
-
-  const isHQAdmin = userRoles.some((item) => item.role.name === "HQ_ADMIN");
-
-  // 2. Check assigned branch
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { branchId: true },
-  });
-
-  if (!isHQAdmin && !user?.branchId) {
-    throw new Error("You are not assigned to a branch.");
-  }
-
-  // 3. Find purchase
   return prisma.$transaction(async (tx) => {
+    const access = await getPurchaseAccess(
+      tx,
+      corporationId,
+      userId,
+    );
+
     const purchase = await tx.purchase.findFirst({
       where: {
         id: purchaseId,
         corporationId,
-        ...(isHQAdmin ? {} : { branchId: user!.branchId! }),
+        ...(!access.isHQAdmin && {
+          branchId: access.branchId!,
+        }),
       },
     });
 
@@ -650,19 +661,22 @@ export const createPurchasePayment = async (
       throw new Error("Purchase not found.");
     }
 
-    if (purchase.status === "DRAFT" || purchase.status === "CANCELLED") {
+    if (
+      purchase.status === "DRAFT" ||
+      purchase.status === "CANCELLED"
+    ) {
       throw new Error(
         "Payments are allowed only for ordered or received purchases.",
       );
     }
 
-    // 4. Calculate existing payments
     const paymentTotal = await tx.purchasePayment.aggregate({
       where: { purchaseId },
       _sum: { amount: true },
     });
 
-    const alreadyPaid = paymentTotal._sum.amount ?? new Prisma.Decimal(0);
+    const alreadyPaid =
+      paymentTotal._sum.amount ?? new Prisma.Decimal(0);
 
     const outstanding = purchase.totalAmount.sub(alreadyPaid);
     const paymentAmount = new Prisma.Decimal(data.amount);
@@ -673,15 +687,16 @@ export const createPurchasePayment = async (
       );
     }
 
-    // 5. Save payment
     const payment = await tx.purchasePayment.create({
       data: {
         purchaseId,
         amount: paymentAmount,
         method: data.method,
+
         ...(data.reference !== undefined && {
           reference: data.reference,
         }),
+
         ...(data.notes !== undefined && {
           notes: data.notes,
         }),
@@ -692,36 +707,28 @@ export const createPurchasePayment = async (
   });
 };
 
-// Cancel a purchase
+// ==========================================
+// CANCEL PURCHASE
+// ==========================================
+
 export const cancelPurchase = async (
   id: string,
   corporationId: string,
   userId: string,
 ) => {
-  // 1. Check user's role
-  const userRoles = await prisma.userRole.findMany({
-    where: { userId },
-    include: { role: true },
-  });
+  const access = await getPurchaseAccess(
+    prisma,
+    corporationId,
+    userId,
+  );
 
-  const isHQAdmin = userRoles.some((item) => item.role.name === "HQ_ADMIN");
-
-  // 2. Check assigned branch
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { branchId: true },
-  });
-
-  if (!isHQAdmin && !user?.branchId) {
-    throw new Error("You are not assigned to a branch.");
-  }
-
-  // 3. Find purchase
   const purchase = await prisma.purchase.findFirst({
     where: {
       id,
       corporationId,
-      ...(isHQAdmin ? {} : { branchId: user!.branchId! }),
+      ...(!access.isHQAdmin && {
+        branchId: access.branchId!,
+      }),
     },
     include: {
       items: true,
@@ -733,9 +740,13 @@ export const cancelPurchase = async (
     throw new Error("Purchase not found.");
   }
 
-  // 4. Check whether it can be cancelled
-  if (purchase.status !== "DRAFT" && purchase.status !== "ORDERED") {
-    throw new Error("Only draft or ordered purchases can be cancelled.");
+  if (
+    purchase.status !== "DRAFT" &&
+    purchase.status !== "ORDERED"
+  ) {
+    throw new Error(
+      "Only draft or ordered purchases can be cancelled.",
+    );
   }
 
   const hasReceivedItems = purchase.items.some(
@@ -743,14 +754,17 @@ export const cancelPurchase = async (
   );
 
   if (hasReceivedItems) {
-    throw new Error("Cannot cancel a purchase after receiving medicines.");
+    throw new Error(
+      "Cannot cancel a purchase after receiving medicines.",
+    );
   }
 
   if (purchase.payments.length > 0) {
-    throw new Error("Cannot cancel a purchase with recorded payments.");
+    throw new Error(
+      "Cannot cancel a purchase with recorded payments.",
+    );
   }
 
-  // 5. Update status
   const cancelledPurchase = await prisma.purchase.update({
     where: { id },
     data: {
