@@ -21,6 +21,9 @@ import stockAdjustmentRoutes from "./routes/stockAdjustment.routes";
 import stockTransferRoutes from "./routes/stockTransfer.routes";
 import branchRoutes from "./routes/branch.routes";
 import customerRoutes from "./routes/customer.routes";
+import saleRoutes from "./routes/sale.routes";
+import paymentRoutes from "./routes/payment.routes";
+import invoiceRoutes from "./routes/invoice.routes";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -54,6 +57,9 @@ app.use("/api/stock-adjustments", stockAdjustmentRoutes);
 app.use("/api/stock-transfers", stockTransferRoutes);
 app.use("/api/branches", branchRoutes);
 app.use("/api/customers", customerRoutes);
+app.use("/api/sales", saleRoutes);
+app.use("/api/payments", paymentRoutes);
+app.use("/api/invoices", invoiceRoutes);
 
 // test route
 app.get("/", (req, res) => {

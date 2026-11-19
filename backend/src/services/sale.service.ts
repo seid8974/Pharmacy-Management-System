@@ -1,0 +1,521 @@
+import { Prisma } from "@prisma/client";
+import { randomUUID } from "crypto";
+import prisma from "../config/prisma";
+import type { CreateSaleInput } from "../schemas/sale.schema";
+
+type Tx = Prisma.TransactionClient;
+
+const decimal = (value: number | string) => new Prisma.Decimal(String(value));
+
+const makeNumber = (prefix: string) =>
+  `${prefix}-${Date.now()}-${randomUUID().slice(0, 8).toUpperCase()}`;
+
+const getPaymentStatus = (paid: Prisma.Decimal, total: Prisma.Decimal) => {
+  if (paid.gte(total)) return "PAID" as const;
+  if (paid.gt(0)) return "PARTIALLY_PAID" as const;
+  return "UNPAID" as const;
+};
+
+const validateCashSession = async (
+  tx: Tx,
+  cashSessionId: string | undefined,
+  branchId: string,
+  method: string,
+) => {
+  if (method !== "CASH") {
+    if (cashSessionId) {
+      throw new Error("Cash sessions can only be used for cash payments.");
+    }
+    return null;
+  }
+
+  if (!cashSessionId) {
+    throw new Error("An open cash session is required for cash payments.");
+  }
+
+  const session = await tx.cashSession.findFirst({
+    where: {
+      id: cashSessionId,
+      status: "OPEN",
+      register: {
+        branchId,
+        isActive: true,
+      },
+    },
+  });
+
+  if (!session) {
+    throw new Error(
+      "Cash session not found, closed, or not associated with this branch.",
+    );
+  }
+
+  return session;
+};
+
+export const createSale = async (
+  data: CreateSaleInput,
+  corporationId: string,
+  branchId: string,
+  userId: string,
+) => {
+  return prisma.$transaction(
+    async (tx) => {
+      // 1. Validate branch
+      const branch = await tx.branch.findFirst({
+        where: {
+          id: branchId,
+          corporationId,
+          isActive: true,
+        },
+      });
+
+      if (!branch) {
+        throw new Error("Invalid or inactive branch.");
+      }
+
+      // 2. Validate optional customer
+      if (data.customerId) {
+        const customer = await tx.customer.findFirst({
+          where: {
+            id: data.customerId,
+            corporationId,
+            isActive: true,
+          },
+        });
+
+        if (!customer) {
+          throw new Error("Customer not found or inactive.");
+        }
+      }
+
+      // 3. Prevent duplicate medicine lines
+      const medicineIds = data.items.map((item) => item.medicineId);
+
+      if (new Set(medicineIds).size !== medicineIds.length) {
+        throw new Error("Each medicine must appear only once in the sale.");
+      }
+
+      // 4. Load medicines and validate stock
+      const preparedItems: {
+        medicineId: string;
+        quantity: number;
+        unitPrice: Prisma.Decimal;
+        itemDiscount: Prisma.Decimal;
+        lineNet: Prisma.Decimal;
+        taxRate: Prisma.Decimal;
+        batches: {
+          id: string;
+          quantity: number;
+        }[];
+      }[] = [];
+
+      let subtotal = decimal(0);
+      let itemDiscountTotal = decimal(0);
+      let netBeforeSaleDiscount = decimal(0);
+
+      for (const item of data.items) {
+        const medicine = await tx.medicine.findFirst({
+          where: {
+            id: item.medicineId,
+            corporationId,
+            isActive: true,
+          },
+          include: {
+            taxRate: true,
+          },
+        });
+
+        if (!medicine) {
+          throw new Error(`Medicine ${item.medicineId} not found or inactive.`);
+        }
+
+        if (medicine.prescriptionRequired) {
+          throw new Error(
+            `${medicine.genericName} requires prescription verification. Prescription-enabled sales are not yet integrated.`,
+          );
+        }
+
+        const inventory = await tx.inventory.findUnique({
+          where: {
+            branchId_medicineId: {
+              branchId,
+              medicineId: medicine.id,
+            },
+          },
+        });
+
+        if (!inventory || inventory.stockQuantity < item.quantity) {
+          throw new Error(
+            `Insufficient inventory for ${medicine.genericName}.`,
+          );
+        }
+
+        // FEFO: earliest expiry first
+        const batches = await tx.inventoryBatch.findMany({
+          where: {
+            branchId,
+            medicineId: medicine.id,
+            quantity: { gt: 0 },
+            expiryDate: { gt: new Date() },
+          },
+          orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }],
+        });
+
+        const available = batches.reduce(
+          (sum, batch) => sum + batch.quantity,
+          0,
+        );
+
+        if (available < item.quantity) {
+          throw new Error(
+            `Insufficient unexpired batch stock for ${medicine.genericName}.`,
+          );
+        }
+
+        const firstBatch = batches[0];
+
+        if (!firstBatch) {
+          throw new Error(
+            `No available stock batch for ${medicine.genericName}.`,
+          );
+        }
+
+        const unitPrice = decimal(
+          firstBatch.sellingPrice?.toString() ?? medicine.price.toString(),
+        );
+
+        const gross = unitPrice.mul(item.quantity);
+        const itemDiscount = decimal(item.discount);
+
+        if (itemDiscount.gt(gross)) {
+          throw new Error(
+            `Discount exceeds the value of ${medicine.genericName}.`,
+          );
+        }
+
+        const lineNet = gross.sub(itemDiscount);
+
+        const taxRate = medicine.taxRate?.isActive
+          ? decimal(medicine.taxRate.rate.toString())
+          : decimal(0);
+
+        // Calculate how much stock will be taken from each batch.
+        let remaining = item.quantity;
+
+        const allocations: {
+          id: string;
+          quantity: number;
+        }[] = [];
+
+        for (const batch of batches) {
+          if (remaining <= 0) break;
+
+          const quantity = Math.min(batch.quantity, remaining);
+
+          allocations.push({
+            id: batch.id,
+            quantity,
+          });
+
+          remaining -= quantity;
+        }
+
+        preparedItems.push({
+          medicineId: medicine.id,
+          quantity: item.quantity,
+          unitPrice,
+          itemDiscount,
+          lineNet,
+          taxRate,
+          batches: allocations,
+        });
+
+        subtotal = subtotal.add(gross);
+        itemDiscountTotal = itemDiscountTotal.add(itemDiscount);
+        netBeforeSaleDiscount = netBeforeSaleDiscount.add(lineNet);
+      }
+
+      // 5. Validate overall discount
+      const saleDiscount = decimal(data.discount);
+
+      const amountBeforeSaleDiscount = netBeforeSaleDiscount;
+
+      if (saleDiscount.gt(amountBeforeSaleDiscount)) {
+        throw new Error(
+          "Sale discount cannot exceed the remaining sale amount.",
+        );
+      }
+
+      // 6. Calculate tax after both discounts
+      let taxAmount = decimal(0);
+
+      for (const item of preparedItems) {
+        let allocatedDiscount = decimal(0);
+
+        if (netBeforeSaleDiscount.gt(0)) {
+          allocatedDiscount = saleDiscount
+            .mul(item.lineNet)
+            .div(netBeforeSaleDiscount)
+            .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+        }
+
+        const taxableAmount = item.lineNet.sub(allocatedDiscount);
+
+        const itemTax = taxableAmount
+          .mul(item.taxRate)
+          .div(100)
+          .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+
+        taxAmount = taxAmount.add(itemTax);
+      }
+
+      const totalDiscount = itemDiscountTotal.add(saleDiscount);
+
+      const totalAmount = subtotal
+        .sub(totalDiscount)
+        .add(taxAmount)
+        .toDecimalPlaces(2);
+
+      if (!totalAmount.gt(0)) {
+        throw new Error("Sale total must be greater than zero.");
+      }
+
+      // 7. Validate optional initial payment
+      let initialPayment = decimal(0);
+      let cashSession = null;
+
+      if (data.payment) {
+        initialPayment = decimal(data.payment.amount);
+
+        if (initialPayment.gt(totalAmount)) {
+          throw new Error("Payment cannot exceed the sale total.");
+        }
+
+        cashSession = await validateCashSession(
+          tx,
+          data.payment.cashSessionId,
+          branchId,
+          data.payment.method,
+        );
+      }
+
+      // 8. Create sale
+      const sale = await tx.sale.create({
+        data: {
+          saleNumber: makeNumber("SAL"),
+          status: "COMPLETED",
+          subtotal,
+          taxAmount,
+          discount: totalDiscount,
+          totalAmount,
+          notes: data.notes ?? null,
+          corporationId,
+          branchId,
+          userId,
+          customerId: data.customerId ?? null,
+          channel: "IN_STORE",
+          paymentStatus: getPaymentStatus(initialPayment, totalAmount),
+        },
+      });
+
+      // 9. Deduct inventory and create sale items
+      for (const item of preparedItems) {
+        for (const allocation of item.batches) {
+          const updatedBatch = await tx.inventoryBatch.updateMany({
+            where: {
+              id: allocation.id,
+              branchId,
+              quantity: { gte: allocation.quantity },
+              expiryDate: { gt: new Date() },
+            },
+            data: {
+              quantity: {
+                decrement: allocation.quantity,
+              },
+            },
+          });
+
+          if (updatedBatch.count !== 1) {
+            throw new Error("Stock changed during sale. Please retry.");
+          }
+
+          await tx.saleItem.create({
+            data: {
+              saleId: sale.id,
+              medicineId: item.medicineId,
+              batchId: allocation.id,
+              quantity: allocation.quantity,
+              unitPrice: item.unitPrice,
+              discount: item.itemDiscount
+                .mul(allocation.quantity)
+                .div(item.quantity)
+                .toDecimalPlaces(2),
+              totalPrice: item.unitPrice
+                .mul(allocation.quantity)
+                .sub(
+                  item.itemDiscount.mul(allocation.quantity).div(item.quantity),
+                )
+                .toDecimalPlaces(2),
+            },
+          });
+
+          await tx.stockMovement.create({
+            data: {
+              type: "SALE",
+              quantity: allocation.quantity,
+              reference: sale.saleNumber,
+              notes: "POS sale",
+              branchId,
+              medicineId: item.medicineId,
+              batchId: allocation.id,
+            },
+          });
+        }
+
+        const updatedInventory = await tx.inventory.updateMany({
+          where: {
+            branchId,
+            medicineId: item.medicineId,
+            stockQuantity: { gte: item.quantity },
+          },
+          data: {
+            stockQuantity: {
+              decrement: item.quantity,
+            },
+          },
+        });
+
+        if (updatedInventory.count !== 1) {
+          throw new Error("Inventory changed during sale. Please retry.");
+        }
+      }
+
+      // 10. Record initial payment if supplied
+      if (data.payment) {
+        await tx.salePayment.create({
+          data: {
+            saleId: sale.id,
+            amount: initialPayment,
+            method: data.payment.method,
+            reference: data.payment.reference ?? null,
+            cashSessionId: cashSession?.id ?? null,
+          },
+        });
+
+        if (cashSession) {
+          await tx.cashMovement.create({
+            data: {
+              type: "SALE",
+              amount: initialPayment,
+              description: "POS sale payment",
+              reference: sale.saleNumber,
+              sessionId: cashSession.id,
+            },
+          });
+        }
+      }
+
+      // 11. Generate invoice automatically
+      await tx.invoice.create({
+        data: {
+          invoiceNumber: makeNumber("INV"),
+          status: initialPayment.eq(totalAmount) ? "PAID" : "ISSUED",
+          subtotal,
+          taxAmount,
+          discount: totalDiscount,
+          totalAmount,
+          saleId: sale.id,
+          notes: data.notes ?? null,
+        },
+      });
+
+      // 12. Return complete sale
+      return tx.sale.findUnique({
+        where: { id: sale.id },
+        include: {
+          customer: true,
+          items: {
+            include: {
+              medicine: true,
+              batch: true,
+            },
+          },
+          payments: true,
+          invoice: true,
+        },
+      });
+    },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    },
+  );
+};
+
+export const getSales = async (
+  corporationId: string,
+  branchId?: string,
+  page = 1,
+  limit = 10,
+) => {
+  const where = {
+    corporationId,
+    ...(branchId ? { branchId } : {}),
+  };
+
+  const [sales, total] = await prisma.$transaction([
+    prisma.sale.findMany({
+      where,
+      skip: (page - 1) * limit,
+      take: limit,
+      orderBy: { saleDate: "desc" },
+      include: {
+        customer: true,
+        invoice: true,
+        _count: {
+          select: { items: true, payments: true },
+        },
+      },
+    }),
+    prisma.sale.count({ where }),
+  ]);
+
+  return {
+    sales,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  };
+};
+
+export const getSaleById = async (
+  id: string,
+  corporationId: string,
+  branchId?: string,
+) => {
+  const sale = await prisma.sale.findFirst({
+    where: {
+      id,
+      corporationId,
+      ...(branchId ? { branchId } : {}),
+    },
+    include: {
+      customer: true,
+      items: {
+        include: {
+          medicine: true,
+          batch: true,
+        },
+      },
+      payments: true,
+      invoice: true,
+    },
+  });
+
+  if (!sale) throw new Error("Sale not found.");
+
+  return sale;
+};
