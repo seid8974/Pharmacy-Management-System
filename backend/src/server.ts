@@ -19,6 +19,7 @@ import inventoryRoutes from "./routes/inventory.routes";
 import stockMovementRoutes from "./routes/stockMovement.routes";
 import stockAdjustmentRoutes from "./routes/stockAdjustment.routes";
 import stockTransferRoutes from "./routes/stockTransfer.routes";
+import branchRoutes from "./routes/branch.routes";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -50,6 +51,7 @@ app.use("/api/inventory", inventoryRoutes);
 app.use("/api/stock-movements", stockMovementRoutes);
 app.use("/api/stock-adjustments", stockAdjustmentRoutes);
 app.use("/api/stock-transfers", stockTransferRoutes);
+app.use("/api/branches", branchRoutes);
 
 // test route
 app.get("/", (req, res) => {
