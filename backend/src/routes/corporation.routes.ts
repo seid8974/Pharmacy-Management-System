@@ -14,8 +14,8 @@ router.use(authenticate);
 // CORPORATION ROUTES
 // ==========================================
 
-// Create corporation
-router.post("/", corporationController.createCorporation);
+// // Create corporation
+// router.post("/", corporationController.createCorporation);
 
 // Get all corporations
 router.get(
@@ -38,8 +38,8 @@ router.put(
   corporationController.updateCorporation,
 );
 
-// Delete corporation
-router.delete("/:id", requirePermissions("MANAGE_CORPORATION"), corporationController.deleteCorporation);
+// // Delete corporation
+// router.delete("/:id", requirePermissions("MANAGE_CORPORATION"), corporationController.deleteCorporation);
 
 // ==========================================
 // BRANCH ROUTES

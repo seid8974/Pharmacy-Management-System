@@ -16,36 +16,137 @@ import { randomUUID } from "crypto";
 //   "INVENTORY_MANAGER",
 // ];
 
-const userSelect = {
-  id: true,
-  name: true,
-  firstName: true,
-  lastName: true,
-  email: true,
-  phone: true,
-  status: true,
-  corporationId: true,
-  branchId: true,
-  createdAt: true,
-  updatedAt: true,
-  userRoles: {
-    select: {
-      role: {
-        select: {
-          id: true,
-          name: true,
-          description: true,
+const userSelect = (organizationId: string) =>
+  ({
+    id: true,
+    name: true,
+    firstName: true,
+    lastName: true,
+    email: true,
+    phone: true,
+    status: true,
+    corporationId: true,
+    branchId: true,
+    createdAt: true,
+    updatedAt: true,
+
+    // New organization membership roles (source of truth)
+    members: {
+      where: {
+        organizationId,
+      },
+      select: {
+        id: true,
+        organizationId: true,
+        branchId: true,
+        role: true,
+        memberRoles: {
+          select: {
+            role: true,
+            roleDefinition: {
+              select: {
+                id: true,
+                name: true,
+                description: true,
+                isSystem: true,
+              },
+            },
+          },
         },
       },
     },
-  },
-} satisfies Prisma.UserSelect;
+
+    // Legacy roles - retained temporarily for compatibility
+    userRoles: {
+      select: {
+        role: {
+          select: {
+            id: true,
+            name: true,
+            description: true,
+          },
+        },
+      },
+    },
+  }) satisfies Prisma.UserSelect;
+
+const getActorScope = async (actorUserId: string, organizationId: string) => {
+  const member = await prisma.member.findUnique({
+    where: {
+      organizationId_userId: {
+        organizationId,
+        userId: actorUserId,
+      },
+    },
+    include: {
+      memberRoles: {
+        select: { role: true },
+      },
+    },
+  });
+
+  if (!member) {
+    throw new Error("You are not a member of this organization");
+  }
+
+  const isHQAdmin =
+    member.role === "HQ_ADMIN" ||
+    member.memberRoles.some((item) => item.role === "HQ_ADMIN");
+
+  if (!isHQAdmin && !member.branchId) {
+    throw new Error("Your account is not assigned to a branch");
+  }
+
+  return {
+    isHQAdmin,
+    branchId: member.branchId,
+  };
+};
+
+const assertTargetAccess = async (
+  targetUserId: string,
+  organizationId: string,
+  actorScope: { isHQAdmin: boolean; branchId: string | null },
+) => {
+  const target = await prisma.member.findUnique({
+    where: {
+      organizationId_userId: {
+        organizationId,
+        userId: targetUserId,
+      },
+    },
+    include: {
+      memberRoles: {
+        select: { role: true },
+      },
+    },
+  });
+
+  if (!target) {
+    throw new Error("User not found");
+  }
+
+  if (!actorScope.isHQAdmin && target.branchId !== actorScope.branchId) {
+    throw new Error("User not found");
+  }
+
+  const isTargetHQAdmin =
+    target.role === "HQ_ADMIN" ||
+    target.memberRoles.some((item) => item.role === "HQ_ADMIN");
+
+  return {
+    ...target,
+    isHQAdmin: isTargetHQAdmin,
+  };
+};
 
 // Create a staff user, Better Auth credential account, and role.
 export const createUser = async (
   data: CreateUserInput,
   corporationId: string,
+  actorUserId: string,
 ) => {
+  const actorScope = await getActorScope(actorUserId, corporationId);
   // 1. Validate the corporation from the authenticated session.
   const corporation = await prisma.corporation.findUnique({
     where: { id: corporationId },
@@ -65,6 +166,16 @@ export const createUser = async (
 
   if (!role) {
     throw new Error("Role not found in this organization");
+  }
+
+  if (!actorScope.isHQAdmin) {
+    if (role.name === "HQ_ADMIN") {
+      throw new Error("Only HQ administrators can create HQ administrators");
+    }
+
+    if (data.branchId !== actorScope.branchId) {
+      throw new Error("You can only create users in your own branch");
+    }
   }
 
   const roleDefinition = await prisma.organizationRoleDefinition.findUnique({
@@ -169,27 +280,45 @@ export const createUser = async (
 
     return await tx.user.findUniqueOrThrow({
       where: { id: user.id },
-      select: userSelect,
+      select: userSelect(corporationId),
     });
   });
 };
 
 // Get all users
-export const getAllUsers = async (corporationId: string) => {
-  return await prisma.user.findMany({
-    where: { corporationId },
-    select: userSelect,
-    orderBy: {
-      createdAt: "desc",
+export const getAllUsers = async (
+  corporationId: string,
+  actorUserId: string,
+) => {
+  const actorScope = await getActorScope(actorUserId, corporationId);
+
+  return prisma.user.findMany({
+    where: {
+      members: {
+        some: {
+          organizationId: corporationId,
+          ...(actorScope.isHQAdmin ? {} : { branchId: actorScope.branchId }),
+        },
+      },
     },
+    select: userSelect(corporationId),
+    orderBy: { createdAt: "desc" },
   });
 };
 
 // Get one user by ID
-export const getUserById = async (id: string, corporationId: string) => {
-  const user = await prisma.user.findUnique({
+export const getUserById = async (
+  id: string,
+  corporationId: string,
+  actorUserId: string,
+) => {
+  const actorScope = await getActorScope(actorUserId, corporationId);
+
+  await assertTargetAccess(id, corporationId, actorScope);
+
+  const user = await prisma.user.findFirst({
     where: { id, corporationId },
-    select: userSelect,
+    select: userSelect(corporationId),
   });
 
   if (!user) {
@@ -204,7 +333,15 @@ export const updateUser = async (
   id: string,
   data: UpdateUserInput,
   corporationId: string,
+  actorUserId: string,
 ) => {
+  const actorScope = await getActorScope(actorUserId, corporationId);
+  const targetMembership = await assertTargetAccess(
+    id,
+    corporationId,
+    actorScope,
+  );
+
   const existingUser = await prisma.user.findUnique({
     where: { id, corporationId },
     include: {
@@ -240,22 +377,33 @@ export const updateUser = async (
   }
 
   // Prevent removing the branch from non-HQ users
-  if (data.branchId === null) {
-    const isHQAdmin = existingUser.userRoles.some(
-      (userRole) => userRole.role.name === "HQ_ADMIN",
-    );
-
-    if (!isHQAdmin) {
-      throw new Error("Only HQ administrators can have no branch");
+  if (!actorScope.isHQAdmin && data.branchId !== undefined) {
+    if (data.branchId !== actorScope.branchId) {
+      throw new Error("You can only keep users in your own branch");
     }
+  }
+
+  if (data.branchId === null && !targetMembership.isHQAdmin) {
+    throw new Error("Only HQ administrators can have no branch");
   }
 
   return await prisma.$transaction(async (tx) => {
     await tx.user.update({
       where: { id },
       data: {
-        ...(data.firstName !== undefined && { firstName: data.firstName }),
-        ...(data.lastName !== undefined && { lastName: data.lastName }),
+        ...(data.firstName !== undefined && {
+          firstName: data.firstName,
+        }),
+        ...(data.lastName !== undefined && {
+          lastName: data.lastName,
+        }),
+        ...(data.firstName !== undefined || data.lastName !== undefined
+          ? {
+              name: `${data.firstName ?? existingUser.firstName} ${
+                data.lastName ?? existingUser.lastName
+              }`.trim(),
+            }
+          : {}),
         ...(data.phone !== undefined && { phone: data.phone }),
         ...(data.branchId !== undefined && { branchId: data.branchId }),
         ...(data.status !== undefined && { status: data.status }),
@@ -276,45 +424,23 @@ export const updateUser = async (
 
     return tx.user.findUniqueOrThrow({
       where: { id },
-      select: userSelect,
+      select: userSelect(corporationId),
     });
   });
 };
 
 // Assign a role to a user
+
 export const assignRole = async (
   userId: string,
   data: AssignRoleInput,
   corporationId: string,
+  actorUserId: string,
 ) => {
-  const user = await prisma.user.findUnique({
-    where: { id: userId, corporationId },
-    include: {
-      userRoles: {
-        include: {
-          role: true,
-        },
-      },
-    },
-  });
+  const actorScope = await getActorScope(actorUserId, corporationId);
 
-  if (!user) {
-    throw new Error("User not found");
-  }
-
-  const role = await prisma.organizationRoleDefinition.findFirst({
-    where: {
-      id: data.roleId,
-      organizationId: corporationId,
-    },
-  });
-
-  if (!role) {
-    throw new Error("Role not found in this organization");
-  }
-
-  if (role.name !== "HQ_ADMIN" && !user.branchId) {
-    throw new Error("A branch is required for this role");
+  if (!actorScope.isHQAdmin) {
+    throw new Error("Only HQ administrators can assign roles");
   }
 
   const membership = await prisma.member.findUnique({
@@ -330,24 +456,43 @@ export const assignRole = async (
     throw new Error("User is not a member of this organization");
   }
 
+  const role = await prisma.organizationRoleDefinition.findFirst({
+    where: {
+      id: data.roleId,
+      organizationId: corporationId,
+    },
+  });
+
+  if (!role) {
+    throw new Error("Role not found in this organization");
+  }
+
+  if (role.name !== "HQ_ADMIN" && !membership.branchId) {
+    throw new Error("A branch is required for this role");
+  }
+
   await prisma.$transaction(async (tx) => {
-    // Preserve the legacy assignment for compatibility.
-    await tx.userRole.upsert({
-      where: {
-        userId_roleId: {
-          userId,
-          roleId: data.roleId,
-        },
-      },
-      update: {},
-      create: {
-        userId,
-        roleId: data.roleId,
-      },
+    const legacyRole = await tx.role.findFirst({
+      where: { name: role.name },
     });
 
-    // Create the organization-scoped assignment.
-    await prisma.memberRole.upsert({
+    if (legacyRole) {
+      await tx.userRole.upsert({
+        where: {
+          userId_roleId: {
+            userId,
+            roleId: legacyRole.id,
+          },
+        },
+        update: {},
+        create: {
+          userId,
+          roleId: legacyRole.id,
+        },
+      });
+    }
+
+    await tx.memberRole.upsert({
       where: {
         memberId_role: {
           memberId: membership.id,
@@ -366,5 +511,5 @@ export const assignRole = async (
     });
   });
 
-  return await getUserById(userId, corporationId);
+  return getUserById(userId, corporationId, actorUserId);
 };

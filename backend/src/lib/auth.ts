@@ -70,7 +70,17 @@ export const auth = betterAuth({
   // },
 
   plugins: [
-    admin(),
+    // admin({
+    //   defaultRole: "user",
+    //   adminRoles: ["admin"],
+    // }),
+    admin({
+      defaultRole: "user",
+      adminUserIds: (process.env.PLATFORM_ADMIN_USER_IDS || "")
+        .split(",")
+        .map((id) => id.trim())
+        .filter(Boolean),
+    }),
     organization({
       ac, // Must be defined in order for dynamic access control to work
       roles: pharmacyRoles,
