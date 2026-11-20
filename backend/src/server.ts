@@ -25,6 +25,7 @@ import saleRoutes from "./routes/sale.routes";
 import paymentRoutes from "./routes/payment.routes";
 import invoiceRoutes from "./routes/invoice.routes";
 import cashRegisterRoutes from "./routes/cash-register.routes";
+import taxRateRoutes from "./routes/tax-rate.routes";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -62,6 +63,7 @@ app.use("/api/sales", saleRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/invoices", invoiceRoutes);
 app.use("/api/cash-registers", cashRegisterRoutes);
+app.use("/api/tax-rates", taxRateRoutes);
 
 // test route
 app.get("/", (req, res) => {

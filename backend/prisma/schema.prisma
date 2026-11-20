@@ -801,6 +801,9 @@ model SaleItem {
   batchId String
   batch   InventoryBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
 
+saleDiscount Decimal @default(0) @db.Decimal(12, 2)
+taxAmount    Decimal @default(0) @db.Decimal(12, 2)
+
   @@index([saleId])
   @@index([medicineId])
   @@index([batchId])

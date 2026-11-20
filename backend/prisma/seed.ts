@@ -44,6 +44,14 @@ async function main() {
     { name: "MANAGE_SALES", description: "Manage pharmacy sales" },
     { name: "MANAGE_PRESCRIPTIONS", description: "Manage prescriptions" },
     { name: "VIEW_REPORTS", description: "View pharmacy reports" },
+    {
+      name: "VIEW_TAX_RATES",
+      description: "View organization tax rates",
+    },
+    {
+      name: "MANAGE_TAX_RATES",
+      description: "Create and manage organization tax rates",
+    },
   ];
 
   // Insert roles without creating duplicates
@@ -78,6 +86,8 @@ async function main() {
       "MANAGE_SALES",
       "MANAGE_PRESCRIPTIONS",
       "VIEW_REPORTS",
+      "VIEW_TAX_RATES",
+      "MANAGE_TAX_RATES",
     ],
 
     BRANCH_MANAGER: [
@@ -88,16 +98,24 @@ async function main() {
       "MANAGE_SALES",
       "MANAGE_PRESCRIPTIONS",
       "VIEW_REPORTS",
+      "VIEW_TAX_RATES",
+      "MANAGE_TAX_RATES",
     ],
 
-    PHARMACIST: ["VIEW_MEDICINES", "MANAGE_PRESCRIPTIONS", "MANAGE_SALES"],
+    PHARMACIST: [
+      "VIEW_MEDICINES",
+      "MANAGE_PRESCRIPTIONS",
+      "MANAGE_SALES",
+      "VIEW_TAX_RATES",
+    ],
 
-    CASHIER: ["VIEW_MEDICINES", "MANAGE_SALES"],
+    CASHIER: ["VIEW_MEDICINES", "MANAGE_SALES", "VIEW_TAX_RATES"],
 
     INVENTORY_MANAGER: [
       "VIEW_MEDICINES",
       "MANAGE_INVENTORY",
       "MANAGE_PURCHASES",
+      "VIEW_TAX_RATES",
     ],
   };
 
