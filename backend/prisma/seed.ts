@@ -52,6 +52,10 @@ async function main() {
       name: "MANAGE_TAX_RATES",
       description: "Create and manage organization tax rates",
     },
+    {
+      name: "VIEW_AUDIT_LOGS",
+      description: "View organization audit logs",
+    },
   ];
 
   // Insert roles without creating duplicates
@@ -88,6 +92,7 @@ async function main() {
       "VIEW_REPORTS",
       "VIEW_TAX_RATES",
       "MANAGE_TAX_RATES",
+      "VIEW_AUDIT_LOGS",
     ],
 
     BRANCH_MANAGER: [
