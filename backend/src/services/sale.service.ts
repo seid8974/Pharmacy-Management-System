@@ -147,6 +147,8 @@ export const createSale = async (
           gross: Prisma.Decimal;
           discount: Prisma.Decimal;
           totalPrice: Prisma.Decimal;
+          saleDiscount: Prisma.Decimal;
+          taxAmount: Prisma.Decimal;
         }[];
       }[] = [];
 
@@ -223,6 +225,8 @@ export const createSale = async (
           gross: Prisma.Decimal;
           discount: Prisma.Decimal;
           totalPrice: Prisma.Decimal;
+          saleDiscount: Prisma.Decimal;
+          taxAmount: Prisma.Decimal;
         }[] = [];
 
         for (const batch of batches) {
@@ -244,6 +248,8 @@ export const createSale = async (
             gross,
             discount: decimal(0),
             totalPrice: gross,
+            saleDiscount: decimal(0),
+            taxAmount: decimal(0),
           });
 
           remaining -= quantity;
@@ -314,8 +320,6 @@ export const createSale = async (
       }
 
       // 6. Calculate tax after both discounts
-
-      // 6. Calculate tax after both discounts
       let taxAmount = decimal(0);
 
       const saleDiscountAllocations = allocateProportionally(
@@ -330,16 +334,50 @@ export const createSale = async (
           throw new Error("Unable to calculate sale discount allocation.");
         }
 
+        // Calculate taxable amount for this medicine.
         const taxableAmount = item.lineNet
           .sub(allocatedDiscount)
           .toDecimalPlaces(2);
 
+        // Preserve the existing POS tax calculation.
         const itemTax = taxableAmount
           .mul(item.taxRate)
           .div(100)
           .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
 
         taxAmount = taxAmount.add(itemTax);
+
+        // Distribute sale-level discount across batch allocations.
+        const batchSaleDiscounts = allocateProportionally(
+          allocatedDiscount,
+          item.batches.map((batch) => batch.totalPrice),
+        );
+
+        // Calculate each batch's taxable amount.
+        const batchTaxableAmounts = item.batches.map((batch, batchIndex) => {
+          const batchDiscount = batchSaleDiscounts[batchIndex];
+
+          if (!batchDiscount) {
+            throw new Error("Unable to calculate batch sale discount.");
+          }
+
+          return batch.totalPrice.sub(batchDiscount).toDecimalPlaces(2);
+        });
+
+        // Distribute the medicine's tax across its batch allocations.
+        const batchTaxes = allocateProportionally(itemTax, batchTaxableAmounts);
+
+        item.batches.forEach((batch, batchIndex) => {
+          const batchDiscount = batchSaleDiscounts[batchIndex];
+          const batchTax = batchTaxes[batchIndex];
+
+          if (!batchDiscount || !batchTax) {
+            throw new Error("Unable to calculate batch refund snapshots.");
+          }
+
+          batch.saleDiscount = batchDiscount;
+          batch.taxAmount = batchTax;
+        });
       }
 
       taxAmount = taxAmount.toDecimalPlaces(2);
@@ -423,6 +461,8 @@ export const createSale = async (
               unitPrice: allocation.unitPrice,
               discount: allocation.discount,
               totalPrice: allocation.totalPrice,
+              saleDiscount: allocation.saleDiscount,
+              taxAmount: allocation.taxAmount,
             },
           });
 
