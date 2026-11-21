@@ -6,6 +6,9 @@ import {
 } from "../schemas/branch.schema";
 import * as branchService from "../services/branch.service";
 
+import { recordAudit } from "../lib/audit";
+
+
 export const createBranch = async (
   req: Request,
   res: Response,
@@ -25,6 +28,13 @@ export const createBranch = async (
       req.organizationId!,
       parsed.data,
     );
+
+    await recordAudit(req, {
+  action: "CREATE",
+  entity: "BRANCH",
+  entityId: branch.id,
+  description: `Created branch: ${branch.id}`,
+});
 
     return res.status(201).json({
       message: "Branch created successfully",
@@ -111,6 +121,13 @@ export const updateBranch = async (
       parsed.data,
     );
 
+    await recordAudit(req, {
+  action: "UPDATE",
+  entity: "BRANCH",
+  entityId: branch.id,
+  description: `Updated branch: ${branch.id}`,
+});
+
     return res.status(200).json({
       message: "Branch updated successfully",
       branch,
@@ -150,6 +167,15 @@ export const updateBranchStatus = async (
       req.params.id as string,
       parsed.data.isActive,
     );
+
+    await recordAudit(req, {
+  action: parsed.data.isActive ? "ACTIVATE" : "DEACTIVATE",
+  entity: "BRANCH",
+  entityId: branch.id,
+  description: `Branch ${branch.id} status changed to ${
+    parsed.data.isActive ? "active" : "inactive"
+  }`,
+});
 
     return res.status(200).json({
       message: "Branch status updated successfully",

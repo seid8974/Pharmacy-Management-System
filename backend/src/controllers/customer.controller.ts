@@ -5,6 +5,8 @@ import {
 } from "../schemas/customer.schema";
 import * as customerService from "../services/customer.service";
 
+import { recordAudit } from "../lib/audit";
+
 export const createCustomer = async (
   req: Request,
   res: Response,
@@ -24,6 +26,13 @@ export const createCustomer = async (
       parsed.data,
       req.organizationId!,
     );
+
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "CUSTOMER",
+      entityId: customer.id,
+      description: `Created customer: ${customer.id}`,
+    });
 
     return res.status(201).json({
       message: "Customer created successfully.",
@@ -105,6 +114,13 @@ export const updateCustomer = async (
       req.organizationId!,
     );
 
+    await recordAudit(req, {
+  action: "UPDATE",
+  entity: "CUSTOMER",
+  entityId: customer.id,
+  description: `Updated customer: ${customer.id}`,
+});
+
     return res.status(200).json({
       message: "Customer updated successfully.",
       customer,
@@ -124,6 +140,13 @@ export const deactivateCustomer = async (
       req.params.id as string,
       req.organizationId!,
     );
+
+    await recordAudit(req, {
+  action: "DEACTIVATE",
+  entity: "CUSTOMER",
+  entityId: customer.id,
+  description: `Deactivated customer: ${customer.id}`,
+});
 
     return res.status(200).json({
       message: "Customer deactivated successfully.",

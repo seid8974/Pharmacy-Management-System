@@ -9,6 +9,8 @@ import {
 
 import * as stockTransferService from "../services/stockTransfer.service";
 
+import { recordAudit } from "../lib/audit";
+
 const getUserInfo = (req: Request) => {
   const user = req.authSession?.user;
 
@@ -37,6 +39,13 @@ export const createStockTransfer = async (
       corporationId,
       userId,
     );
+
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "STOCK_TRANSFER",
+      entityId: transfer.id,
+      description: `Created stock transfer: ${transfer.id}`,
+    });
 
     res.status(201).json({
       message: "Stock transfer request created successfully.",
@@ -113,6 +122,13 @@ export const approveStockTransfer = async (
       userId,
     );
 
+    await recordAudit(req, {
+      action: "APPROVE",
+      entity: "STOCK_TRANSFER",
+      entityId: transfer.id,
+      description: `Approved stock transfer: ${transfer.id}`,
+    });
+
     res.status(200).json({
       message: "Stock transfer approved successfully.",
       transfer,
@@ -138,6 +154,13 @@ export const dispatchStockTransfer = async (
       userId,
     );
 
+    await recordAudit(req, {
+      action: "DISPATCH",
+      entity: "STOCK_TRANSFER",
+      entityId: transfer.id,
+      description: `Dispatched stock transfer: ${transfer.id}`,
+    });
+
     res.status(200).json({
       message: "Stock transfer dispatched successfully.",
       transfer,
@@ -162,6 +185,13 @@ export const receiveStockTransfer = async (
       corporationId,
       userId,
     );
+
+    await recordAudit(req, {
+      action: "RECEIVE",
+      entity: "STOCK_TRANSFER",
+      entityId: transfer.id,
+      description: `Received stock transfer: ${transfer.id}`,
+    });
 
     res.status(200).json({
       message: "Stock transfer received successfully.",
@@ -190,6 +220,13 @@ export const rejectStockTransfer = async (
       userId,
     );
 
+    await recordAudit(req, {
+      action: "REJECT",
+      entity: "STOCK_TRANSFER",
+      entityId: transfer.id,
+      description: `Rejected stock transfer: ${transfer.id}`,
+    });
+
     res.status(200).json({
       message: "Stock transfer rejected successfully.",
       transfer,
@@ -214,6 +251,13 @@ export const cancelStockTransfer = async (
       corporationId,
       userId,
     );
+
+    await recordAudit(req, {
+      action: "CANCEL",
+      entity: "STOCK_TRANSFER",
+      entityId: transfer.id,
+      description: `Cancelled stock transfer: ${transfer.id}`,
+    });
 
     res.status(200).json({
       message: "Stock transfer cancelled successfully.",

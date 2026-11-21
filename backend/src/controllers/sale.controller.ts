@@ -3,6 +3,8 @@ import prisma from "../config/prisma";
 import { createSaleSchema } from "../schemas/sale.schema";
 import * as saleService from "../services/sale.service";
 
+import { recordAudit } from "../lib/audit";
+
 // Check all assigned organization roles, not only the primary role.
 
 const isHQAdmin = async (req: Request): Promise<boolean> => {
@@ -113,6 +115,20 @@ export const createSale = async (
       branchId,
       req.authSession!.user.id,
     );
+
+    if (sale) {
+      await recordAudit(req, {
+        action: "CREATE",
+        entity: "SALE",
+        entityId: sale.id,
+        description: `Completed sale: ${sale.id}`,
+        metadata: {
+          branchId,
+          totalAmount: String(sale.totalAmount),
+          paymentStatus: sale.paymentStatus,
+        },
+      });
+    }
 
     return res.status(201).json({
       message: "Sale completed successfully.",

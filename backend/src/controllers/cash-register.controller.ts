@@ -1,4 +1,3 @@
-
 import type { Request, Response, NextFunction } from "express";
 import prisma from "../config/prisma";
 
@@ -11,6 +10,8 @@ import {
 } from "../schemas/cash-register.schema";
 
 import * as cashService from "../services/cash-register.service";
+
+import { recordAudit } from "../lib/audit";
 
 // Check all organization roles, including additional assigned roles.
 const isHQAdmin = async (req: Request): Promise<boolean> => {
@@ -91,10 +92,7 @@ export const createCashRegister = async (
           message: "You must be assigned to a branch.",
         });
       }
-      if (
-        parsed.data.branchId &&
-        parsed.data.branchId !== req.memberBranchId
-      ) {
+      if (parsed.data.branchId && parsed.data.branchId !== req.memberBranchId) {
         return res.status(403).json({
           message: "You cannot create a register for another branch.",
         });
@@ -107,6 +105,13 @@ export const createCashRegister = async (
       req.organizationId!,
       branchId,
     );
+
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "CASH_REGISTER",
+      entityId: register.id,
+      description: `Created cash register: ${register.name}`,
+    });
 
     return res.status(201).json({
       message: "Cash register created successfully.",
@@ -204,6 +209,13 @@ export const updateCashRegister = async (
       branchScope,
     );
 
+    await recordAudit(req, {
+      action: "UPDATE",
+      entity: "CASH_REGISTER",
+      entityId: register.id,
+      description: `Updated cash register: ${register.name}`,
+    });
+
     return res.status(200).json({
       message: "Cash register updated successfully.",
       register,
@@ -247,6 +259,13 @@ export const openCashSession = async (
       req.authSession!.user.id,
       branchScope,
     );
+
+    await recordAudit(req, {
+      action: "OPEN",
+      entity: "CASH_SESSION",
+      entityId: session.id,
+      description: `Opened cash session: ${session.id}`,
+    });
 
     return res.status(201).json({
       message: "Cash session opened successfully.",
@@ -350,6 +369,13 @@ export const createCashMovement = async (
       branchScope,
     );
 
+    await recordAudit(req, {
+  action: "CREATE",
+  entity: "CASH_MOVEMENT",
+  entityId: movement.id,
+  description: `Recorded cash movement: ${movement.id}`,
+});
+
     return res.status(201).json({
       message: "Cash movement recorded successfully.",
       movement,
@@ -389,6 +415,13 @@ export const closeCashSession = async (
       req.authSession!.user.id,
       branchScope,
     );
+
+    await recordAudit(req, {
+  action: "CLOSE",
+  entity: "CASH_SESSION",
+  entityId: session.id,
+  description: `Closed cash session: ${session.id}`,
+});
 
     return res.status(200).json({
       message: "Cash session closed successfully.",

@@ -6,6 +6,8 @@ import {
 } from "../schemas/tax-rate.schema";
 import * as taxRateService from "../services/tax-rate.service";
 
+import { recordAudit } from "../lib/audit";
+
 export const createTaxRate = async (
   req: Request,
   res: Response,
@@ -18,6 +20,13 @@ export const createTaxRate = async (
       req.organizationId!,
       data,
     );
+
+    await recordAudit(req, {
+  action: "CREATE",
+  entity: "TAX_RATE",
+  entityId: taxRate.id,
+  description: `Created tax rate: ${taxRate.name}`,
+});
 
     return res.status(201).json({
       message: "Tax rate created successfully.",
@@ -79,6 +88,13 @@ export const updateTaxRate = async (
       data,
     );
 
+    await recordAudit(req, {
+  action: "UPDATE",
+  entity: "TAX_RATE",
+  entityId: taxRate.id,
+  description: `Updated tax rate: ${taxRate.name}`,
+});
+
     return res.status(200).json({
       message: "Tax rate updated successfully.",
       taxRate,
@@ -98,6 +114,13 @@ export const setDefaultTaxRate = async (
       req.params.id as string,
       req.organizationId!,
     );
+
+    await recordAudit(req, {
+  action: "SET_DEFAULT",
+  entity: "TAX_RATE",
+  entityId: taxRate.id,
+  description: `Set default tax rate: ${taxRate.name}`,
+});
 
     return res.status(200).json({
       message: "Default tax rate updated successfully.",
@@ -121,6 +144,13 @@ export const updateTaxRateStatus = async (
       req.organizationId!,
       data.isActive,
     );
+
+    await recordAudit(req, {
+  action: data.isActive ? "ACTIVATE" : "DEACTIVATE",
+  entity: "TAX_RATE",
+  entityId: taxRate.id,
+  description: `Tax rate ${taxRate.id} status changed`,
+});
 
     return res.status(200).json({
       message: "Tax rate status updated successfully.",

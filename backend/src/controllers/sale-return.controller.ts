@@ -8,6 +8,7 @@ import {
 } from "../schemas/sale-return.schema";
 
 import * as saleReturnService from "../services/sale-return.service";
+import { recordAudit } from "../lib/audit";
 
 const getParam = (value: string | string[] | undefined): string => {
   if (typeof value !== "string" || !value.trim()) {
@@ -77,6 +78,13 @@ export const createSaleReturn = async (req: Request, res: Response) => {
       branchId,
     );
 
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "SALE_RETURN",
+      entityId: saleReturn.id,
+      description: `Created return request for sale ${req.params.saleId}`,
+    });
+
     return res.status(201).json({
       message: "Sale return request created successfully.",
       saleReturn,
@@ -139,6 +147,13 @@ export const approveSaleReturn = async (req: Request, res: Response) => {
       branchId,
     );
 
+    await recordAudit(req, {
+      action: "APPROVE",
+      entity: "SALE_RETURN",
+      entityId: saleReturn.id,
+      description: `Approved sale return ${saleReturn.id}`,
+    });
+
     return res.status(200).json({
       message: "Sale return approved successfully.",
       saleReturn,
@@ -170,6 +185,13 @@ export const rejectSaleReturn = async (req: Request, res: Response) => {
       branchId,
     );
 
+    await recordAudit(req, {
+      action: "REJECT",
+      entity: "SALE_RETURN",
+      entityId: saleReturn.id,
+      description: `Rejected sale return ${saleReturn.id}`,
+    });
+
     return res.status(200).json({
       message: "Sale return rejected successfully.",
       saleReturn,
@@ -200,6 +222,13 @@ export const completeSaleReturn = async (req: Request, res: Response) => {
       parsed.data,
       branchId,
     );
+
+    await recordAudit(req, {
+      action: "COMPLETE",
+      entity: "SALE_RETURN",
+      entityId: saleReturn.id,
+      description: `Completed sale return ${saleReturn.id}`,
+    });
 
     return res.status(200).json({
       message: "Sale return completed successfully.",

@@ -5,6 +5,8 @@ import {
   updateMedicineCategorySchema,
 } from "../schemas/medicineCategory.schema";
 
+import { recordAudit } from "../lib/audit";
+
 const getCorporationId = (req: Request): string | null => {
   return req.organizationId ?? null;
 };
@@ -26,6 +28,13 @@ export const createCategory = async (req: Request, res: Response) => {
       validatedData,
       corporationId,
     );
+
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "MEDICINE_CATEGORY",
+      entityId: category.id,
+      description: `Created medicine category: ${category.name}`,
+    });
 
     return res.status(201).json({
       message: "Medicine category created successfully",
@@ -138,6 +147,13 @@ export const updateCategory = async (req: Request, res: Response) => {
       validatedData,
     );
 
+    await recordAudit(req, {
+      action: "UPDATE",
+      entity: "MEDICINE_CATEGORY",
+      entityId: category.id,
+      description: `Updated medicine category: ${category.name}`,
+    });
+
     return res.status(200).json({
       message: "Medicine category updated successfully",
       data: category,
@@ -166,6 +182,13 @@ export const deleteCategory = async (req: Request, res: Response) => {
       req.params.id as string,
       corporationId,
     );
+
+    await recordAudit(req, {
+      action: "DELETE",
+      entity: "MEDICINE_CATEGORY",
+      entityId: req.params.id as string,
+      description: `Deleted medicine category: ${req.params.id}`,
+    });
 
     return res.status(200).json({
       message: "Medicine category deleted successfully",

@@ -5,6 +5,8 @@ import {
   updateSupplierSchema,
 } from "../schemas/supplier.schema";
 
+import { recordAudit } from "../lib/audit";
+
 // CREATE SUPPLIER
 export const createSupplier = async (
   req: Request,
@@ -24,6 +26,13 @@ export const createSupplier = async (
       validatedData,
       corporationId,
     );
+
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "SUPPLIER",
+      entityId: supplier.id,
+      description: `Created supplier: ${supplier.id}`,
+    });
 
     return res.status(201).json({
       message: "Supplier created successfully",
@@ -116,6 +125,19 @@ export const updateSupplier = async (
       corporationId,
     );
 
+    if (!updatedSupplier) {
+      return res.status(404).json({
+        message: "Supplier not found.",
+      });
+    }
+
+    await recordAudit(req, {
+      action: "UPDATE",
+      entity: "SUPPLIER",
+      entityId: updatedSupplier.id,
+      description: `Updated supplier: ${updatedSupplier.id}`,
+    });
+
     return res.status(200).json({
       message: "Supplier updated successfully",
       updatedSupplier,
@@ -146,6 +168,13 @@ export const deleteSupplier = async (
     if (!supplier) {
       return res.status(404).json({ message: "Supplier not found." });
     }
+
+    await recordAudit(req, {
+      action: "DEACTIVATE",
+      entity: "SUPPLIER",
+      entityId: supplier.id,
+      description: `Deactivated supplier: ${supplier.id}`,
+    });
 
     return res.status(200).json({
       message: "Supplier deactivated successfully.",

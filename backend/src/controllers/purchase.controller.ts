@@ -18,6 +18,8 @@ import {
   cancelPurchase as cancelPurchaseService,
 } from "../services/purchase.service";
 
+import { recordAudit } from "../lib/audit";
+
 // Get authenticated user's identity
 const getUserInfo = (req: Request) => {
   const user = req.authSession?.user;
@@ -43,6 +45,13 @@ export const createPurchase = async (
     const { userId, corporationId } = getUserInfo(req);
 
     const purchase = await createPurchaseService(data, corporationId, userId);
+
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "PURCHASE",
+      entityId: purchase.id,
+      description: `Created purchase: ${purchase.id}`,
+    });
 
     return res.status(201).json({
       message: "Purchase created successfully.",
@@ -112,6 +121,13 @@ export const updatePurchase = async (
       userId,
     );
 
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "PURCHASE",
+      entityId: purchase.id,
+      description: `Created purchase: ${purchase.id}`,
+    });
+
     return res.status(200).json({
       message: "Purchase updated successfully.",
       purchase,
@@ -135,6 +151,13 @@ export const orderPurchase = async (
       corporationId,
       userId,
     );
+
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "PURCHASE",
+      entityId: purchase.id,
+      description: `Created purchase: ${purchase.id}`,
+    });
 
     return res.status(200).json({
       message: "Purchase ordered successfully.",
@@ -162,6 +185,13 @@ export const receivePurchase = async (
       userId,
     );
 
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "PURCHASE",
+      entityId: purchase.id,
+      description: `Created purchase: ${purchase.id}`,
+    });
+
     return res.status(200).json({
       message: "Medicines received successfully.",
       purchase,
@@ -188,6 +218,13 @@ export const createPurchasePayment = async (
       userId,
     );
 
+    await recordAudit(req, {
+      action: "PAYMENT",
+      entity: "PURCHASE_PAYMENT",
+      entityId: payment.id,
+      description: `Recorded supplier payment for purchase ${req.params.id}`,
+    });
+
     return res.status(201).json({
       message: "Supplier payment recorded successfully.",
       payment,
@@ -211,6 +248,13 @@ export const cancelPurchase = async (
       corporationId,
       userId,
     );
+
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "PURCHASE",
+      entityId: purchase.id,
+      description: `Created purchase: ${purchase.id}`,
+    });
 
     return res.status(200).json({
       message: "Purchase cancelled successfully.",

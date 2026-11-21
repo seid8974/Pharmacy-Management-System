@@ -5,6 +5,8 @@ import {
   updateMedicineSchema,
 } from "../schemas/medicine.schema";
 
+import { recordAudit } from "../lib/audit";
+
 // CREATE MEDICINE
 export const createMedicine = async (
   req: Request,
@@ -26,6 +28,13 @@ export const createMedicine = async (
       validatedData,
       corporationId,
     );
+
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "MEDICINE",
+      entityId: medicine.id,
+      description: `Created medicine: ${medicine.genericName} ${medicine.strength}`,
+    });
 
     return res.status(201).json({
       message: "Medicine created successfully",
@@ -118,6 +127,13 @@ export const updateMedicine = async (
       corporationId,
     );
 
+    await recordAudit(req, {
+      action: "UPDATE",
+      entity: "MEDICINE",
+      entityId: updatedMedicine.id,
+      description: `Updated medicine: ${updatedMedicine.genericName} ${updatedMedicine.strength}`,
+    });
+
     return res.status(200).json({
       message: "Medicine updated successfully",
       updatedMedicine,
@@ -145,6 +161,13 @@ export const deleteMedicine = async (
       req.params.id!,
       corporationId,
     );
+
+    await recordAudit(req, {
+      action: "DELETE",
+      entity: "MEDICINE",
+      entityId: deletedMedicine.id,
+      description: `Deleted medicine: ${deletedMedicine.genericName} ${deletedMedicine.strength}`,
+    });
 
     return res.status(200).json({
       message: "Medicine deleted successfully",
