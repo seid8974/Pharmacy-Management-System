@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import * as roleService from "../services/role.service";
 import { createRoleSchema, updateRoleSchema } from "../schemas/role.schema";
+import { recordAudit } from "../lib/audit";
 
 const getStatusCode = (message: string) => {
   if (message === "Role not found") return 404;
@@ -99,6 +100,13 @@ export const createRole = async (req: Request, res: Response) => {
       permissions: validation.data.permissions,
     });
 
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "ROLE",
+      entityId: role.id,
+      description: `Created role: ${role.name}`,
+    });
+
     return res.status(201).json({
       message: "Role created successfully",
       data: role,
@@ -140,6 +148,14 @@ export const updateRole = async (req: Request, res: Response) => {
           : {}),
       },
     );
+
+    await recordAudit(req, {
+      action: "UPDATE",
+      entity: "ROLE",
+      entityId: role.id,
+      description: `Updated role: ${role.name}`,
+    });
+
     return res.status(200).json({
       message: "Role updated successfully",
       data: role,
@@ -161,6 +177,13 @@ export const deleteRole = async (req: Request, res: Response) => {
       req.organizationId,
       req.params.id as string,
     );
+
+    await recordAudit(req, {
+      action: "DELETE",
+      entity: "ROLE",
+      entityId: req.params.id as string,
+      description: "Deleted an organization role",
+    });
 
     return res.status(200).json({
       message: "Role deleted successfully",

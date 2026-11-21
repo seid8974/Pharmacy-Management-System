@@ -122,10 +122,10 @@ export const updatePurchase = async (
     );
 
     await recordAudit(req, {
-      action: "CREATE",
+      action: "UPDATE",
       entity: "PURCHASE",
       entityId: purchase.id,
-      description: `Created purchase: ${purchase.id}`,
+      description: `Updated purchase: ${purchase.id}`,
     });
 
     return res.status(200).json({
@@ -153,10 +153,10 @@ export const orderPurchase = async (
     );
 
     await recordAudit(req, {
-      action: "CREATE",
+      action: "ORDER",
       entity: "PURCHASE",
       entityId: purchase.id,
-      description: `Created purchase: ${purchase.id}`,
+      description: `Ordered purchase: ${purchase.id}`,
     });
 
     return res.status(200).json({
@@ -186,10 +186,10 @@ export const receivePurchase = async (
     );
 
     await recordAudit(req, {
-      action: "CREATE",
+      action: "RECEIVE",
       entity: "PURCHASE",
       entityId: purchase.id,
-      description: `Created purchase: ${purchase.id}`,
+      description: `Received medicines for purchase: ${purchase.id}`,
     });
 
     return res.status(200).json({
@@ -250,10 +250,10 @@ export const cancelPurchase = async (
     );
 
     await recordAudit(req, {
-      action: "CREATE",
+      action: "CANCEL",
       entity: "PURCHASE",
       entityId: purchase.id,
-      description: `Created purchase: ${purchase.id}`,
+      description: `Cancelled purchase: ${purchase.id}`,
     });
 
     return res.status(200).json({

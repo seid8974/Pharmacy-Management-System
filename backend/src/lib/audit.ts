@@ -1,4 +1,3 @@
-
 import type { Request } from "express";
 import type { Prisma } from "@prisma/client";
 import { createAuditLog } from "../services/audit-log.service";
@@ -30,14 +29,12 @@ export const recordAudit = async (
       ...(input.entityId !== undefined && {
         entityId: input.entityId,
       }),
-      ...(input.metadata && {
-        metadata: {
-          ...input.metadata,
-          ...(req.memberBranchId
-            ? { branchId: req.memberBranchId }
-            : {}),
-        },
-      }),
+
+      metadata: {
+        ...(input.metadata ?? {}),
+        ...(req.memberBranchId ? { branchId: req.memberBranchId } : {}),
+      },
+
       ...(req.ip && { ipAddress: req.ip }),
       ...(req.get("user-agent") && {
         userAgent: req.get("user-agent")!,

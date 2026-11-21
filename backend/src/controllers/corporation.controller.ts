@@ -8,6 +8,7 @@ import {
   createBranchSchema,
   updateBranchSchema,
 } from "../schemas/corporation.schema";
+import { recordAudit } from "../lib/audit";
 
 // ==========================================
 // CORPORATION CONTROLLERS
@@ -117,6 +118,13 @@ export const updateCorporation = async (req: Request, res: Response) => {
       corporationId,
     );
 
+    await recordAudit(req, {
+      action: "UPDATE",
+      entity: "CORPORATION",
+      entityId: corporation.id,
+      description: "Updated corporation information",
+    });
+
     return res.status(200).json({
       success: true,
       message: "Corporation updated successfully",
@@ -169,6 +177,13 @@ export const createBranch = async (req: Request, res: Response) => {
       validatedData,
       corporationId,
     );
+
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "BRANCH",
+      entityId: branch.id,
+      description: `Created branch: ${branch.name}`,
+    });
 
     return res.status(201).json({
       success: true,
@@ -266,6 +281,13 @@ export const updateBranch = async (req: Request, res: Response) => {
       corporationId,
     );
 
+    await recordAudit(req, {
+      action: "UPDATE",
+      entity: "BRANCH",
+      entityId: branch.id,
+      description: `Updated branch: ${branch.name}`,
+    });
+
     return res.status(200).json({
       success: true,
       message: "Branch updated successfully",
@@ -296,6 +318,15 @@ export const updateBranchStatus = async (req: Request, res: Response) => {
       req.body.isActive,
       corporationId,
     );
+
+    await recordAudit(req, {
+      action: req.body.isActive ? "ACTIVATE" : "DEACTIVATE",
+      entity: "BRANCH",
+      entityId: branch.id,
+      description: `Branch ${branch.name} ${
+        req.body.isActive ? "activated" : "deactivated"
+      }`,
+    });
 
     return res.status(200).json({
       success: true,
