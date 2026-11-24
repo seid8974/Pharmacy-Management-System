@@ -115,11 +115,11 @@ export const updateCustomer = async (
     );
 
     await recordAudit(req, {
-  action: "UPDATE",
-  entity: "CUSTOMER",
-  entityId: customer.id,
-  description: `Updated customer: ${customer.id}`,
-});
+      action: "UPDATE",
+      entity: "CUSTOMER",
+      entityId: customer.id,
+      description: `Updated customer: ${customer.id}`,
+    });
 
     return res.status(200).json({
       message: "Customer updated successfully.",
@@ -142,11 +142,11 @@ export const deactivateCustomer = async (
     );
 
     await recordAudit(req, {
-  action: "DEACTIVATE",
-  entity: "CUSTOMER",
-  entityId: customer.id,
-  description: `Deactivated customer: ${customer.id}`,
-});
+      action: "DEACTIVATE",
+      entity: "CUSTOMER",
+      entityId: customer.id,
+      description: `Deactivated customer: ${customer.id}`,
+    });
 
     return res.status(200).json({
       message: "Customer deactivated successfully.",

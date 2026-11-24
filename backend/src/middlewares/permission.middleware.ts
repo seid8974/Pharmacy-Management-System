@@ -22,6 +22,9 @@ export const requirePermissions = (...requiredPermissions: string[]) => {
         },
         include: {
           memberRoles: {
+            where: {
+              roleDefinition: { organizationId },
+            },
             select: {
               roleDefinitionId: true,
             },
@@ -35,32 +38,34 @@ export const requirePermissions = (...requiredPermissions: string[]) => {
         });
       }
 
-      // Include the primary Member.role definition.
       const primaryRole = await prisma.organizationRoleDefinition.findFirst({
         where: {
           organizationId,
           name: membership.role,
         },
-          select: { id: true },
+        select: { id: true },
       });
 
       const roleDefinitionIds = [
         ...new Set([
           ...(primaryRole ? [primaryRole.id] : []),
-          ...membership.memberRoles.map((item) => item.roleDefinitionId),
+          ...membership.memberRoles.map(
+            (item) => item.roleDefinitionId,
+          ),
         ]),
       ];
 
       if (roleDefinitionIds.length === 0) {
         return res.status(403).json({
-          message: "No roles are assigned to this membership.",
+          message: "No valid roles are assigned to this membership.",
         });
       }
 
-      const organizationPermissions = await prisma.organizationRole.findMany({
+      const permissions = await prisma.organizationRole.findMany({
         where: {
           organizationId,
           roleDefinitionId: { in: roleDefinitionIds },
+          roleDefinition: { organizationId },
         },
         select: {
           permission: true,
@@ -68,7 +73,7 @@ export const requirePermissions = (...requiredPermissions: string[]) => {
       });
 
       const assignedPermissions = new Set(
-        organizationPermissions.map((item) => item.permission),
+        permissions.map((item) => item.permission),
       );
 
       const missingPermissions = requiredPermissions.filter(

@@ -80,7 +80,20 @@ const getActorScope = async (actorUserId: string, organizationId: string) => {
     },
     include: {
       memberRoles: {
-        select: { role: true },
+        where: {
+          roleDefinition: { organizationId },
+        },
+        select: {
+          roleDefinition: {
+            select: { name: true },
+          },
+        },
+      },
+      branch: {
+        select: {
+          corporationId: true,
+          isActive: true,
+        },
       },
     },
   });
@@ -91,7 +104,17 @@ const getActorScope = async (actorUserId: string, organizationId: string) => {
 
   const isHQAdmin =
     member.role === "HQ_ADMIN" ||
-    member.memberRoles.some((item) => item.role === "HQ_ADMIN");
+    member.memberRoles.some((item) => item.roleDefinition.name === "HQ_ADMIN");
+
+  if (member.branchId) {
+    if (!member.branch || member.branch.corporationId !== organizationId) {
+      throw new Error("Invalid branch assignment");
+    }
+
+    if (!member.branch.isActive && !isHQAdmin) {
+      throw new Error("Your assigned branch is inactive");
+    }
+  }
 
   if (!isHQAdmin && !member.branchId) {
     throw new Error("Your account is not assigned to a branch");
@@ -117,7 +140,14 @@ const assertTargetAccess = async (
     },
     include: {
       memberRoles: {
-        select: { role: true },
+        where: {
+          roleDefinition: { organizationId },
+        },
+        select: {
+          roleDefinition: {
+            select: { name: true },
+          },
+        },
       },
     },
   });
@@ -132,7 +162,7 @@ const assertTargetAccess = async (
 
   const isTargetHQAdmin =
     target.role === "HQ_ADMIN" ||
-    target.memberRoles.some((item) => item.role === "HQ_ADMIN");
+    target.memberRoles.some((item) => item.roleDefinition.name === "HQ_ADMIN");
 
   return {
     ...target,
@@ -450,6 +480,18 @@ export const assignRole = async (
         userId,
       },
     },
+    include: {
+      memberRoles: {
+        where: {
+          roleDefinition: { organizationId: corporationId },
+        },
+        select: {
+          roleDefinition: {
+            select: { name: true },
+          },
+        },
+      },
+    },
   });
 
   if (!membership) {
@@ -472,9 +514,89 @@ export const assignRole = async (
   }
 
   await prisma.$transaction(async (tx) => {
+    // Replace the primary role when PRIMARY is selected.
+    if (data.assignmentType === "PRIMARY") {
+      // Prevent an HQ administrator from removing their own
+      // final HQ_ADMIN access.
+      if (
+        userId === actorUserId &&
+        membership.role === "HQ_ADMIN" &&
+        role.name !== "HQ_ADMIN"
+      ) {
+        const otherHQAdmin = await tx.member.findFirst({
+          where: {
+            organizationId: corporationId,
+            userId: { not: actorUserId },
+            OR: [
+              { role: "HQ_ADMIN" },
+              {
+                memberRoles: {
+                  some: {
+                    roleDefinition: {
+                      organizationId: corporationId,
+                      name: "HQ_ADMIN",
+                    },
+                  },
+                },
+              },
+            ],
+          },
+          select: { id: true },
+        });
+
+        if (!otherHQAdmin) {
+          throw new Error(
+            "You cannot remove your own final HQ administrator access",
+          );
+        }
+      }
+
+      await tx.member.update({
+        where: { id: membership.id },
+        data: { role: role.name },
+      });
+
+      // Remove previous additional assignments.
+      // The new primary role is retained/recreated below.
+      await tx.memberRole.deleteMany({
+        where: {
+          memberId: membership.id,
+          roleDefinitionId: { not: role.id },
+        },
+      });
+    }
+
+    // ADDITIONAL adds a role without changing Member.role.
+    // PRIMARY also ensures the new primary role is represented
+    // in MemberRole, matching your existing createUser behavior.
+    await tx.memberRole.upsert({
+      where: {
+        memberId_roleDefinitionId: {
+          memberId: membership.id,
+          roleDefinitionId: role.id,
+        },
+      },
+      update: {
+        role: role.name,
+      },
+      create: {
+        id: randomUUID(),
+        memberId: membership.id,
+        role: role.name,
+        roleDefinitionId: role.id,
+      },
+    });
+
+    // Maintain the legacy UserRole table during migration.
     const legacyRole = await tx.role.findFirst({
       where: { name: role.name },
     });
+
+    if (data.assignmentType === "PRIMARY") {
+      await tx.userRole.deleteMany({
+        where: { userId },
+      });
+    }
 
     if (legacyRole) {
       await tx.userRole.upsert({
@@ -491,24 +613,6 @@ export const assignRole = async (
         },
       });
     }
-
-    await tx.memberRole.upsert({
-      where: {
-        memberId_role: {
-          memberId: membership.id,
-          role: role.name,
-        },
-      },
-      update: {
-        roleDefinitionId: role.id,
-      },
-      create: {
-        id: randomUUID(),
-        memberId: membership.id,
-        role: role.name,
-        roleDefinitionId: role.id,
-      },
-    });
   });
 
   return getUserById(userId, corporationId, actorUserId);

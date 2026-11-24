@@ -51,6 +51,7 @@ export const updateUserSchema = z.object({
 
 export const assignRoleSchema = z.object({
   roleId: z.uuid("Invalid role ID"),
+  assignmentType: z.enum(["ADDITIONAL", "PRIMARY"]),
 });
 
 // ==========================================

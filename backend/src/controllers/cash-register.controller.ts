@@ -370,11 +370,11 @@ export const createCashMovement = async (
     );
 
     await recordAudit(req, {
-  action: "CREATE",
-  entity: "CASH_MOVEMENT",
-  entityId: movement.id,
-  description: `Recorded cash movement: ${movement.id}`,
-});
+      action: "CREATE",
+      entity: "CASH_MOVEMENT",
+      entityId: movement.id,
+      description: `Recorded cash movement: ${movement.id}`,
+    });
 
     return res.status(201).json({
       message: "Cash movement recorded successfully.",
@@ -417,11 +417,11 @@ export const closeCashSession = async (
     );
 
     await recordAudit(req, {
-  action: "CLOSE",
-  entity: "CASH_SESSION",
-  entityId: session.id,
-  description: `Closed cash session: ${session.id}`,
-});
+      action: "CLOSE",
+      entity: "CASH_SESSION",
+      entityId: session.id,
+      description: `Closed cash session: ${session.id}`,
+    });
 
     return res.status(200).json({
       message: "Cash session closed successfully.",

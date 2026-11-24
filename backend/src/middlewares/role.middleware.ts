@@ -1,4 +1,3 @@
-
 import type { Request, Response, NextFunction } from "express";
 import prisma from "../config/prisma";
 
@@ -21,6 +20,20 @@ export const requireRoles = (...allowedRoles: string[]) => {
             userId,
           },
         },
+        select: {
+          id: true,
+          role: true,
+          memberRoles: {
+            where: {
+              roleDefinition: { organizationId },
+            },
+            select: {
+              roleDefinition: {
+                select: { name: true },
+              },
+            },
+          },
+        },
       });
 
       if (!membership) {
@@ -29,25 +42,12 @@ export const requireRoles = (...allowedRoles: string[]) => {
         });
       }
 
-      const memberRoles = await prisma.memberRole.findMany({
-        where: {
-          memberId: membership.id,
-        },
-        select: {
-          role: true,
-        },
-      });
-
       const assignedRoles = new Set([
         membership.role,
-        ...memberRoles.map((item) => item.role),
+        ...membership.memberRoles.map((item) => item.roleDefinition.name),
       ]);
 
-      const hasRole = allowedRoles.some((role) =>
-        assignedRoles.has(role)
-      );
-
-      if (!hasRole) {
+      if (!allowedRoles.some((role) => assignedRoles.has(role))) {
         return res.status(403).json({
           message: "Forbidden. You do not have the required role.",
           requiredRoles: allowedRoles,

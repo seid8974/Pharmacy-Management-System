@@ -1,9 +1,7 @@
 import { randomUUID } from "crypto";
 import prisma from "../config/prisma";
 
-const validatePermissions = async (
-  permissionNames: string[],
-) => {
+const validatePermissions = async (permissionNames: string[]) => {
   const uniqueNames = [...new Set(permissionNames)];
 
   if (uniqueNames.length === 0) return uniqueNames;
@@ -59,10 +57,7 @@ export const getAllRoles = async (organizationId: string) => {
   }));
 };
 
-export const getRoleById = async (
-  organizationId: string,
-  roleId: string,
-) => {
+export const getRoleById = async (organizationId: string, roleId: string) => {
   const role = await prisma.organizationRoleDefinition.findFirst({
     where: { id: roleId, organizationId },
   });
@@ -76,7 +71,10 @@ export const getRoleById = async (
       orderBy: { permission: "asc" },
     }),
     prisma.memberRole.count({
-      where: { roleDefinitionId: roleId },
+      where: {
+        roleDefinitionId: roleId,
+        member: { organizationId },
+      },
     }),
   ]);
 
@@ -125,7 +123,7 @@ export const createRole = async (
         id: randomUUID(),
         organizationId,
         name: data.name,
-       description: data.description ?? null,
+        description: data.description ?? null,
         isSystem: false,
       },
     });
@@ -165,7 +163,9 @@ export const updateRole = async (
     where: { id: roleId, organizationId },
   });
 
-  if (!existing) throw new Error("Role not found");
+  if (!existing) {
+    throw new Error("Role not found");
+  }
 
   const permissions =
     data.permissions !== undefined
@@ -186,12 +186,17 @@ export const updateRole = async (
       },
     });
 
-    if (duplicate) throw new Error("A role with this name already exists");
+    if (duplicate) {
+      throw new Error("A role with this name already exists");
+    }
   }
 
   return prisma.$transaction(async (tx) => {
-    const updated = await tx.organizationRoleDefinition.update({
-      where: { id: roleId },
+    const updateResult = await tx.organizationRoleDefinition.updateMany({
+      where: {
+        id: roleId,
+        organizationId,
+      },
       data: {
         ...(data.name !== undefined ? { name: data.name } : {}),
         ...(data.description !== undefined
@@ -200,27 +205,60 @@ export const updateRole = async (
       },
     });
 
-    // Keep the role name synchronized wherever this role is referenced.
+    if (updateResult.count !== 1) {
+      throw new Error("Role not found");
+    }
+
+    const updatedRole = await tx.organizationRoleDefinition.findFirstOrThrow({
+      where: {
+        id: roleId,
+        organizationId,
+      },
+    });
+
+    // Synchronize the duplicated role name.
     if (data.name && data.name !== existing.name) {
       await tx.organizationRole.updateMany({
-        where: { roleDefinitionId: roleId },
-        data: { role: data.name },
+        where: {
+          roleDefinitionId: roleId,
+          organizationId,
+        },
+        data: {
+          role: updatedRole.name,
+        },
       });
 
       await tx.memberRole.updateMany({
-        where: { roleDefinitionId: roleId },
-        data: { role: data.name },
+        where: {
+          roleDefinitionId: roleId,
+          member: {
+            organizationId,
+          },
+        },
+        data: {
+          role: updatedRole.name,
+        },
       });
 
+      // Update primary role names for members in this organization.
       await tx.member.updateMany({
-        where: { organizationId, role: existing.name },
-        data: { role: data.name },
+        where: {
+          organizationId,
+          role: existing.name,
+        },
+        data: {
+          role: updatedRole.name,
+        },
       });
     }
 
+    // Replace permissions if supplied.
     if (permissions !== undefined) {
       await tx.organizationRole.deleteMany({
-        where: { roleDefinitionId: roleId },
+        where: {
+          roleDefinitionId: roleId,
+          organizationId,
+        },
       });
 
       if (permissions.length > 0) {
@@ -228,7 +266,7 @@ export const updateRole = async (
           data: permissions.map((permission) => ({
             id: randomUUID(),
             organizationId,
-            role: updated.name,
+            role: updatedRole.name,
             permission,
             roleDefinitionId: roleId,
           })),
@@ -236,28 +274,34 @@ export const updateRole = async (
       }
     }
 
+    const finalPermissions =
+      permissions ??
+      (
+        await tx.organizationRole.findMany({
+          where: {
+            roleDefinitionId: roleId,
+            organizationId,
+          },
+          select: {
+            permission: true,
+          },
+          orderBy: {
+            permission: "asc",
+          },
+        })
+      ).map((item) => item.permission);
+
     return {
-      id: updated.id,
-      name: updated.name,
-      description: updated.description,
-      isSystem: updated.isSystem,
-      permissions:
-        permissions ??
-        (
-          await tx.organizationRole.findMany({
-            where: { roleDefinitionId: roleId },
-            select: { permission: true },
-            orderBy: { permission: "asc" },
-          })
-        ).map((item) => item.permission),
+      id: updatedRole.id,
+      name: updatedRole.name,
+      description: updatedRole.description,
+      isSystem: updatedRole.isSystem,
+      permissions: finalPermissions,
     };
   });
 };
 
-export const deleteRole = async (
-  organizationId: string,
-  roleId: string,
-) => {
+export const deleteRole = async (organizationId: string, roleId: string) => {
   const role = await prisma.organizationRoleDefinition.findFirst({
     where: { id: roleId, organizationId },
   });
@@ -267,7 +311,7 @@ export const deleteRole = async (
 
   const [assignedMemberRoles, primaryRoleMembers] = await Promise.all([
     prisma.memberRole.count({
-      where: { roleDefinitionId: roleId },
+      where: { roleDefinitionId: roleId, member: { organizationId } },
     }),
     prisma.member.count({
       where: { organizationId, role: role.name },

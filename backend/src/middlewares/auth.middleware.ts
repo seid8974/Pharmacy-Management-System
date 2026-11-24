@@ -39,13 +39,20 @@ export const authenticate = async (
     }
 
     // Verify that this user is actually a member of this organization.
-    const member = await prisma.member.findFirst({
+    const member = await prisma.member.findUnique({
       where: {
-        organizationId,
-        userId: session.user.id,
+        organizationId_userId: {
+          organizationId,
+          userId: session.user.id,
+        },
       },
-      select: {
-        branchId: true,
+      include: {
+        branch: {
+          select: {
+            corporationId: true,
+            isActive: true,
+          },
+        },
       },
     });
 
@@ -55,13 +62,25 @@ export const authenticate = async (
       });
     }
 
+    if (member.branchId) {
+      if (!member.branch || member.branch.corporationId !== organizationId) {
+        return res.status(403).json({
+          message: "Invalid branch assignment.",
+        });
+      }
+
+      if (!member.branch.isActive) {
+        return res.status(403).json({
+          message: "Your assigned branch is inactive.",
+        });
+      }
+    }
+
     req.organizationId = organizationId;
     req.memberBranchId = member.branchId;
-
-    // Attach authenticated session to request
     req.authSession = session;
 
-   return next();
+    return next();
   } catch (error) {
     return next(error);
   }
