@@ -135,13 +135,36 @@ export const createSaleReturn = async (
         }
 
         returnItems.push({
-          saleItemId: saleItem.id,
-          batchId: saleItem.batchId,
+          branchId: sale.branchId,
+          corporationId: sale.corporationId,
+          medicineId: saleItem.medicineId,
+
           quantity: item.quantity,
           unitPrice: saleItem.unitPrice,
           totalAmount: decimal(0),
           restock: item.restock,
           notes: item.notes ?? null,
+
+          saleItem: {
+            connect: {
+              id_branchId_corporationId: {
+                id: saleItem.id,
+                branchId: sale.branchId,
+                corporationId: sale.corporationId,
+              },
+            },
+          },
+
+          batch: {
+            connect: {
+              id_branchId_medicineId_corporationId: {
+                id: saleItem.batchId,
+                branchId: sale.branchId,
+                medicineId: saleItem.medicineId,
+                corporationId: sale.corporationId,
+              },
+            },
+          },
         });
       }
 
@@ -151,6 +174,8 @@ export const createSaleReturn = async (
           reason: data.reason,
           notes: data.notes ?? null,
           saleId,
+          branchId: sale.branchId,
+          corporationId: sale.corporationId,
           items: {
             create: returnItems,
           },
@@ -493,7 +518,10 @@ export const completeSaleReturn = async (
             reference: data.reference ?? null,
             notes: data.notes ?? null,
             refundedAt: new Date(),
+
             returnId,
+            branchId: saleReturn.branchId,
+            corporationId: saleReturn.corporationId,
           },
         });
 
@@ -556,6 +584,7 @@ export const completeSaleReturn = async (
             quantity: returnItem.quantity,
             reference: saleReturn.returnNumber,
             notes: `Restocked from sales return ${saleReturn.returnNumber}`,
+            corporationId,
             branchId: sale.branchId,
             medicineId: returnItem.saleItem.medicineId,
             batchId: returnItem.batchId,

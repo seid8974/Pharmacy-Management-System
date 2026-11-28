@@ -303,8 +303,9 @@ export const createUser = async (
       data: {
         id: randomUUID(),
         memberId: member.id,
-        role: role.name,
-        roleDefinitionId: role.id,
+        organizationId: corporationId,
+        role: roleDefinition.name,
+        roleDefinitionId: roleDefinition.id,
       },
     });
 
@@ -582,6 +583,7 @@ export const assignRole = async (
       create: {
         id: randomUUID(),
         memberId: membership.id,
+        organizationId: membership.organizationId,
         role: role.name,
         roleDefinitionId: role.id,
       },

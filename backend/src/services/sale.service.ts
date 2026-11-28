@@ -455,6 +455,8 @@ export const createSale = async (
           await tx.saleItem.create({
             data: {
               saleId: sale.id,
+              corporationId,
+              branchId,
               medicineId: item.medicineId,
               batchId: allocation.id,
               quantity: allocation.quantity,
@@ -472,6 +474,7 @@ export const createSale = async (
               quantity: allocation.quantity,
               reference: sale.saleNumber,
               notes: "POS sale",
+              corporationId,
               branchId,
               medicineId: item.medicineId,
               batchId: allocation.id,
@@ -502,9 +505,11 @@ export const createSale = async (
         await tx.salePayment.create({
           data: {
             saleId: sale.id,
-            amount: initialPayment,
-            method: data.payment.method,
-            reference: data.payment.reference ?? null,
+            corporationId,
+            branchId,
+            amount: new Prisma.Decimal(initialPayment),
+            method: data.payment!.method,
+            reference: data.payment!.reference ?? null,
             cashSessionId: cashSession?.id ?? null,
           },
         });

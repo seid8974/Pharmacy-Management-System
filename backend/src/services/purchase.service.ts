@@ -1,4 +1,3 @@
-
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "../config/prisma";
@@ -94,11 +93,7 @@ export const createPurchase = async (
   corporationId: string,
   userId: string,
 ) => {
-  const access = await getPurchaseAccess(
-    prisma,
-    corporationId,
-    userId,
-  );
+  const access = await getPurchaseAccess(prisma, corporationId, userId);
 
   // Verify requested branch access.
   if (!access.isHQAdmin && access.branchId !== data.branchId) {
@@ -149,9 +144,7 @@ export const createPurchase = async (
   // Calculate subtotal.
   const subtotal = data.items.reduce(
     (total, item) =>
-      total.add(
-        new Prisma.Decimal(item.unitCost).mul(item.quantity),
-      ),
+      total.add(new Prisma.Decimal(item.unitCost).mul(item.quantity)),
     new Prisma.Decimal(0),
   );
 
@@ -224,11 +217,7 @@ export const getAllPurchases = async (
   corporationId: string,
   userId: string,
 ) => {
-  const access = await getPurchaseAccess(
-    prisma,
-    corporationId,
-    userId,
-  );
+  const access = await getPurchaseAccess(prisma, corporationId, userId);
 
   const purchases = await prisma.purchase.findMany({
     where: {
@@ -262,11 +251,7 @@ export const getPurchaseById = async (
   corporationId: string,
   userId: string,
 ) => {
-  const access = await getPurchaseAccess(
-    prisma,
-    corporationId,
-    userId,
-  );
+  const access = await getPurchaseAccess(prisma, corporationId, userId);
 
   const purchase = await prisma.purchase.findFirst({
     where: {
@@ -303,11 +288,7 @@ export const updatePurchase = async (
   corporationId: string,
   userId: string,
 ) => {
-  const access = await getPurchaseAccess(
-    prisma,
-    corporationId,
-    userId,
-  );
+  const access = await getPurchaseAccess(prisma, corporationId, userId);
 
   const purchase = await prisma.purchase.findFirst({
     where: {
@@ -384,11 +365,7 @@ export const orderPurchase = async (
   corporationId: string,
   userId: string,
 ) => {
-  const access = await getPurchaseAccess(
-    prisma,
-    corporationId,
-    userId,
-  );
+  const access = await getPurchaseAccess(prisma, corporationId, userId);
 
   const purchase = await prisma.purchase.findFirst({
     where: {
@@ -438,11 +415,7 @@ export const receivePurchase = async (
 ) => {
   return prisma.$transaction(async (tx) => {
     // Use transaction client for authorization.
-    const access = await getPurchaseAccess(
-      tx,
-      corporationId,
-      userId,
-    );
+    const access = await getPurchaseAccess(tx, corporationId, userId);
 
     const purchase = await tx.purchase.findFirst({
       where: {
@@ -467,9 +440,7 @@ export const receivePurchase = async (
     }
 
     // Prevent duplicate item IDs.
-    const itemIds = data.items.map(
-      (item) => item.purchaseItemId,
-    );
+    const itemIds = data.items.map((item) => item.purchaseItemId);
 
     if (new Set(itemIds).size !== itemIds.length) {
       throw new Error("Duplicate purchase items are not allowed.");
@@ -494,9 +465,7 @@ export const receivePurchase = async (
       }
 
       if (purchaseItem.expiryDate <= new Date()) {
-        throw new Error(
-          `Batch ${purchaseItem.batchNumber} has expired.`,
-        );
+        throw new Error(`Batch ${purchaseItem.batchNumber} has expired.`);
       }
 
       // Find existing inventory batch.
@@ -531,6 +500,7 @@ export const receivePurchase = async (
           },
         },
         create: {
+          corporationId: purchase.corporationId,
           branchId: purchase.branchId,
           medicineId: purchaseItem.medicineId,
           batchNumber: purchaseItem.batchNumber,
@@ -558,6 +528,7 @@ export const receivePurchase = async (
           },
         },
         create: {
+          corporationId: purchase.corporationId,
           branchId: purchase.branchId,
           medicineId: purchaseItem.medicineId,
           stockQuantity: receivedItem.quantityToReceive,
@@ -576,6 +547,7 @@ export const receivePurchase = async (
           quantity: receivedItem.quantityToReceive,
           reference: purchase.purchaseNumber,
           notes: `Received from supplier: ${purchase.supplierId}`,
+          corporationId: purchase.corporationId,
           branchId: purchase.branchId,
           medicineId: purchaseItem.medicineId,
           batchId: batch.id,
@@ -602,9 +574,7 @@ export const receivePurchase = async (
       (item) => item.receivedQuantity === item.quantity,
     );
 
-    const anyReceived = updatedItems.some(
-      (item) => item.receivedQuantity > 0,
-    );
+    const anyReceived = updatedItems.some((item) => item.receivedQuantity > 0);
 
     // Update purchase status.
     const updatedPurchase = await tx.purchase.update({
@@ -641,11 +611,7 @@ export const createPurchasePayment = async (
   userId: string,
 ) => {
   return prisma.$transaction(async (tx) => {
-    const access = await getPurchaseAccess(
-      tx,
-      corporationId,
-      userId,
-    );
+    const access = await getPurchaseAccess(tx, corporationId, userId);
 
     const purchase = await tx.purchase.findFirst({
       where: {
@@ -661,10 +627,7 @@ export const createPurchasePayment = async (
       throw new Error("Purchase not found.");
     }
 
-    if (
-      purchase.status === "DRAFT" ||
-      purchase.status === "CANCELLED"
-    ) {
+    if (purchase.status === "DRAFT" || purchase.status === "CANCELLED") {
       throw new Error(
         "Payments are allowed only for ordered or received purchases.",
       );
@@ -675,8 +638,7 @@ export const createPurchasePayment = async (
       _sum: { amount: true },
     });
 
-    const alreadyPaid =
-      paymentTotal._sum.amount ?? new Prisma.Decimal(0);
+    const alreadyPaid = paymentTotal._sum.amount ?? new Prisma.Decimal(0);
 
     const outstanding = purchase.totalAmount.sub(alreadyPaid);
     const paymentAmount = new Prisma.Decimal(data.amount);
@@ -690,16 +652,11 @@ export const createPurchasePayment = async (
     const payment = await tx.purchasePayment.create({
       data: {
         purchaseId,
+        corporationId: purchase.corporationId,
         amount: paymentAmount,
         method: data.method,
-
-        ...(data.reference !== undefined && {
-          reference: data.reference,
-        }),
-
-        ...(data.notes !== undefined && {
-          notes: data.notes,
-        }),
+        ...(data.reference !== undefined && { reference: data.reference }),
+        ...(data.notes !== undefined && { notes: data.notes }),
       },
     });
 
@@ -716,11 +673,7 @@ export const cancelPurchase = async (
   corporationId: string,
   userId: string,
 ) => {
-  const access = await getPurchaseAccess(
-    prisma,
-    corporationId,
-    userId,
-  );
+  const access = await getPurchaseAccess(prisma, corporationId, userId);
 
   const purchase = await prisma.purchase.findFirst({
     where: {
@@ -740,13 +693,8 @@ export const cancelPurchase = async (
     throw new Error("Purchase not found.");
   }
 
-  if (
-    purchase.status !== "DRAFT" &&
-    purchase.status !== "ORDERED"
-  ) {
-    throw new Error(
-      "Only draft or ordered purchases can be cancelled.",
-    );
+  if (purchase.status !== "DRAFT" && purchase.status !== "ORDERED") {
+    throw new Error("Only draft or ordered purchases can be cancelled.");
   }
 
   const hasReceivedItems = purchase.items.some(
@@ -754,15 +702,11 @@ export const cancelPurchase = async (
   );
 
   if (hasReceivedItems) {
-    throw new Error(
-      "Cannot cancel a purchase after receiving medicines.",
-    );
+    throw new Error("Cannot cancel a purchase after receiving medicines.");
   }
 
   if (purchase.payments.length > 0) {
-    throw new Error(
-      "Cannot cancel a purchase with recorded payments.",
-    );
+    throw new Error("Cannot cancel a purchase with recorded payments.");
   }
 
   const cancelledPurchase = await prisma.purchase.update({

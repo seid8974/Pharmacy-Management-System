@@ -148,9 +148,10 @@ export const updateMedicine = async (
     await validateTaxRate(data.taxRateId, corporationId);
   }
 
-  return await prisma.medicine.update({
+  const result = await prisma.medicine.updateMany({
     where: {
       id,
+      corporationId,
     },
     data: {
       ...(data.sku !== undefined && {
@@ -202,6 +203,14 @@ export const updateMedicine = async (
         taxRateId: data.taxRateId,
       }),
     },
+  });
+
+  if (result.count === 0) {
+    throw new Error("Medicine not found in your corporation");
+  }
+
+  return await prisma.medicine.findFirstOrThrow({
+    where: { id, corporationId },
     include: {
       category: true,
       taxRate: true,
@@ -210,25 +219,28 @@ export const updateMedicine = async (
 };
 
 // DELETE MEDICINE
-export const deleteMedicine = async (id: string, corporationId: string) => {
-  const existingMedicine = await prisma.medicine.findFirst({
+export const deleteMedicine = async (
+  id: string,
+  corporationId: string,
+) => {
+  const result = await prisma.medicine.updateMany({
     where: {
       id,
       corporationId,
     },
+    data: {
+      isActive: false,
+    },
   });
 
-  if (!existingMedicine) {
+  if (result.count === 0) {
     throw new Error("Medicine not found in your corporation");
   }
 
-  //   Soft delete: mark the medicine as inactive instead of removing it from the database
-  return await prisma.medicine.update({
+  return prisma.medicine.findFirstOrThrow({
     where: {
       id,
-    },
-    data: {
-      isActive: false,
+      corporationId,
     },
   });
 };

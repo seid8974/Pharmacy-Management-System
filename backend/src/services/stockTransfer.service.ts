@@ -1,4 +1,3 @@
-
 import { randomUUID } from "crypto";
 import prisma from "../config/prisma";
 import type {
@@ -31,7 +30,7 @@ async function getUserAccess(userId: string, corporationId: string) {
   }
 
   const isHQAdmin = user.userRoles.some(
-    (userRole) => userRole.role.name === "HQ_ADMIN"
+    (userRole) => userRole.role.name === "HQ_ADMIN",
   );
 
   return {
@@ -44,7 +43,7 @@ async function getUserAccess(userId: string, corporationId: string) {
 async function checkBranchAccess(
   userId: string,
   corporationId: string,
-  branchId: string
+  branchId: string,
 ) {
   const branch = await prisma.branch.findFirst({
     where: {
@@ -68,10 +67,7 @@ async function checkBranchAccess(
 }
 
 // Find a transfer belonging to this corporation
-async function findTransfer(
-  id: string,
-  corporationId: string
-) {
+async function findTransfer(id: string, corporationId: string) {
   return prisma.stockTransfer.findFirst({
     where: {
       id,
@@ -96,17 +92,13 @@ async function findTransfer(
 export const createStockTransfer = async (
   data: CreateStockTransferInput,
   corporationId: string,
-  userId: string
+  userId: string,
 ) => {
   if (data.fromBranchId === data.toBranchId) {
     throw new Error("Source and destination branches must be different.");
   }
 
-  await checkBranchAccess(
-    userId,
-    corporationId,
-    data.fromBranchId
-  );
+  await checkBranchAccess(userId, corporationId, data.fromBranchId);
 
   const destinationBranch = await prisma.branch.findFirst({
     where: {
@@ -141,25 +133,22 @@ export const createStockTransfer = async (
 
     if (!batch) {
       throw new Error(
-        "A source batch does not belong to the selected branch and medicine."
+        "A source batch does not belong to the selected branch and medicine.",
       );
     }
 
     if (batch.expiryDate <= new Date()) {
-      throw new Error(
-        `Batch ${batch.batchNumber} has expired.`
-      );
+      throw new Error(`Batch ${batch.batchNumber} has expired.`);
     }
 
     if (batch.quantity < item.quantity) {
       throw new Error(
-        `Insufficient stock in batch ${batch.batchNumber}. Available: ${batch.quantity}.`
+        `Insufficient stock in batch ${batch.batchNumber}. Available: ${batch.quantity}.`,
       );
     }
   }
 
-  const transferNumber =
-    `TRF-${Date.now()}-${randomUUID().slice(0, 8)}`;
+  const transferNumber = `TRF-${Date.now()}-${randomUUID().slice(0, 8)}`;
 
   return prisma.stockTransfer.create({
     data: {
@@ -193,7 +182,7 @@ export const createStockTransfer = async (
 export const getAllStockTransfers = async (
   data: StockTransferQueryInput,
   corporationId: string,
-  userId: string
+  userId: string,
 ) => {
   const access = await getUserAccess(userId, corporationId);
 
@@ -214,10 +203,7 @@ export const getAllStockTransfers = async (
 
   if (data.branchId) {
     conditions.push({
-      OR: [
-        { fromBranchId: data.branchId },
-        { toBranchId: data.branchId },
-      ],
+      OR: [{ fromBranchId: data.branchId }, { toBranchId: data.branchId }],
     });
   } else if (!access.isHQAdmin) {
     if (!access.branchId) {
@@ -225,10 +211,7 @@ export const getAllStockTransfers = async (
     }
 
     conditions.push({
-      OR: [
-        { fromBranchId: access.branchId },
-        { toBranchId: access.branchId },
-      ],
+      OR: [{ fromBranchId: access.branchId }, { toBranchId: access.branchId }],
     });
   }
 
@@ -272,7 +255,7 @@ export const getAllStockTransfers = async (
 export const getStockTransferById = async (
   id: string,
   corporationId: string,
-  userId: string
+  userId: string,
 ) => {
   const transfer = await findTransfer(id, corporationId);
 
@@ -295,17 +278,13 @@ export const getStockTransferById = async (
 export const approveStockTransfer = async (
   id: string,
   corporationId: string,
-  userId: string
+  userId: string,
 ) => {
   const transfer = await findTransfer(id, corporationId);
 
   if (!transfer) throw new Error("Stock transfer not found.");
 
-  await checkBranchAccess(
-    userId,
-    corporationId,
-    transfer.fromBranchId
-  );
+  await checkBranchAccess(userId, corporationId, transfer.fromBranchId);
 
   if (transfer.status !== "REQUESTED") {
     throw new Error("Only requested transfers can be approved.");
@@ -324,7 +303,7 @@ export const approveStockTransfer = async (
 export const dispatchStockTransfer = async (
   id: string,
   corporationId: string,
-  userId: string
+  userId: string,
 ) => {
   return prisma.$transaction(async (tx) => {
     const transfer = await tx.stockTransfer.findFirst({
@@ -340,11 +319,7 @@ export const dispatchStockTransfer = async (
 
     if (!transfer) throw new Error("Stock transfer not found.");
 
-    await checkBranchAccess(
-      userId,
-      corporationId,
-      transfer.fromBranchId
-    );
+    await checkBranchAccess(userId, corporationId, transfer.fromBranchId);
 
     if (transfer.status !== "APPROVED") {
       throw new Error("Only approved transfers can be dispatched.");
@@ -365,7 +340,7 @@ export const dispatchStockTransfer = async (
 
       if (batchUpdate.count !== 1) {
         throw new Error(
-          `Insufficient stock in batch ${item.sourceBatch.batchNumber}.`
+          `Insufficient stock in batch ${item.sourceBatch.batchNumber}.`,
         );
       }
 
@@ -381,9 +356,7 @@ export const dispatchStockTransfer = async (
       });
 
       if (inventoryUpdate.count !== 1) {
-        throw new Error(
-          "Source branch inventory is insufficient or missing."
-        );
+        throw new Error("Source branch inventory is insufficient or missing.");
       }
 
       await tx.stockMovement.create({
@@ -392,6 +365,7 @@ export const dispatchStockTransfer = async (
           quantity: -item.quantity,
           reference: transfer.transferNumber,
           notes: `Transfer to branch ${transfer.toBranchId}`,
+          corporationId,
           branchId: transfer.fromBranchId,
           medicineId: item.medicineId,
           batchId: item.sourceBatchId,
@@ -413,7 +387,7 @@ export const dispatchStockTransfer = async (
 export const receiveStockTransfer = async (
   id: string,
   corporationId: string,
-  userId: string
+  userId: string,
 ) => {
   return prisma.$transaction(async (tx) => {
     const transfer = await tx.stockTransfer.findFirst({
@@ -429,11 +403,7 @@ export const receiveStockTransfer = async (
 
     if (!transfer) throw new Error("Stock transfer not found.");
 
-    await checkBranchAccess(
-      userId,
-      corporationId,
-      transfer.toBranchId
-    );
+    await checkBranchAccess(userId, corporationId, transfer.toBranchId);
 
     if (transfer.status !== "IN_TRANSIT") {
       throw new Error("Only in-transit transfers can be received.");
@@ -464,7 +434,7 @@ export const receiveStockTransfer = async (
             sourceBatch.sellingPrice?.toString()
         ) {
           throw new Error(
-            `Destination batch ${sourceBatch.batchNumber} has conflicting batch details.`
+            `Destination batch ${sourceBatch.batchNumber} has conflicting batch details.`,
           );
         }
 
@@ -477,6 +447,7 @@ export const receiveStockTransfer = async (
       } else {
         destinationBatch = await tx.inventoryBatch.create({
           data: {
+            corporationId,
             batchNumber: sourceBatch.batchNumber,
             quantity: item.quantity,
             purchasePrice: sourceBatch.purchasePrice,
@@ -500,6 +471,7 @@ export const receiveStockTransfer = async (
           stockQuantity: { increment: item.quantity },
         },
         create: {
+          corporationId,
           branchId: transfer.toBranchId,
           medicineId: item.medicineId,
           stockQuantity: item.quantity,
@@ -512,6 +484,7 @@ export const receiveStockTransfer = async (
           quantity: item.quantity,
           reference: transfer.transferNumber,
           notes: `Transfer from branch ${transfer.fromBranchId}`,
+          corporationId,
           branchId: transfer.toBranchId,
           medicineId: item.medicineId,
           batchId: destinationBatch.id,
@@ -541,17 +514,13 @@ export const rejectStockTransfer = async (
   id: string,
   data: RejectStockTransferInput,
   corporationId: string,
-  userId: string
+  userId: string,
 ) => {
   const transfer = await findTransfer(id, corporationId);
 
   if (!transfer) throw new Error("Stock transfer not found.");
 
-  await checkBranchAccess(
-    userId,
-    corporationId,
-    transfer.fromBranchId
-  );
+  await checkBranchAccess(userId, corporationId, transfer.fromBranchId);
 
   if (transfer.status !== "REQUESTED") {
     throw new Error("Only requested transfers can be rejected.");
@@ -570,22 +539,16 @@ export const rejectStockTransfer = async (
 export const cancelStockTransfer = async (
   id: string,
   corporationId: string,
-  userId: string
+  userId: string,
 ) => {
   const transfer = await findTransfer(id, corporationId);
 
   if (!transfer) throw new Error("Stock transfer not found.");
 
-  await checkBranchAccess(
-    userId,
-    corporationId,
-    transfer.fromBranchId
-  );
+  await checkBranchAccess(userId, corporationId, transfer.fromBranchId);
 
   if (!["REQUESTED", "APPROVED"].includes(transfer.status)) {
-    throw new Error(
-      "Only requested or approved transfers can be cancelled."
-    );
+    throw new Error("Only requested or approved transfers can be cancelled.");
   }
 
   return prisma.stockTransfer.update({

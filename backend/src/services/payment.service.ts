@@ -84,7 +84,9 @@ export const addPayment = async (
       const payment = await tx.salePayment.create({
         data: {
           saleId,
-          amount,
+          corporationId,
+          branchId: sale.branchId,
+          amount: new Prisma.Decimal(data.amount),
           method: data.method,
           reference: data.reference ?? null,
           notes: data.notes ?? null,

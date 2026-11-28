@@ -270,6 +270,7 @@ model Branch {
   members Member[]
 
   @@unique([corporationId, code])
+  @@unique([id, corporationId])
   @@index([corporationId])
 }
 
@@ -290,7 +291,7 @@ model User {
   corporation   Corporation @relation(fields: [corporationId], references: [id], onDelete: Restrict)
 
   branchId String?
-  branch   Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  branch   Branch? @relation(fields: [branchId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   // Better Auth relations
 
@@ -314,6 +315,7 @@ model User {
   banReason  String?
   banExpires DateTime?
 
+  @@unique([id, corporationId])
   @@index([corporationId])
   @@index([branchId])
   @@map("User")
@@ -376,6 +378,7 @@ model MedicineCategory {
   medicines Medicine[]
 
   @@unique([corporationId, name])
+  @@unique([id, corporationId])
   @@index([corporationId])
 }
 
@@ -421,14 +424,17 @@ model Medicine {
   corporation   Corporation @relation(fields: [corporationId], references: [id], onDelete: Restrict)
 
   categoryId           String
-  category             MedicineCategory      @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   stockAdjustmentItems StockAdjustmentItem[]
 
   taxRateId String?
-  taxRate   TaxRate? @relation(fields: [taxRateId], references: [id], onDelete: SetNull)
+
+  category MedicineCategory @relation(fields: [categoryId, corporationId], references: [id, corporationId], onDelete: Restrict)
+
+  taxRate TaxRate? @relation(fields: [taxRateId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   @@unique([corporationId, sku])
   @@unique([corporationId, barcode])
+  @@unique([id, corporationId])
   @@index([corporationId])
   @@index([categoryId])
   @@index([genericName])
@@ -440,54 +446,54 @@ model Inventory {
   minimumStock  Int      @default(0)
   updatedAt     DateTime @updatedAt
 
+  corporationId String
+
   branchId String
-  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  branch   Branch @relation(fields: [branchId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   medicineId String
-  medicine   Medicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  medicine   Medicine @relation(fields: [medicineId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   @@unique([branchId, medicineId])
+  @@unique([id, corporationId])
   @@index([branchId])
   @@index([medicineId])
+  @@index([corporationId])
 }
 
 model InventoryBatch {
-  id String @id @default(uuid())
-
-  batchNumber String
-
-  quantity Int @default(0)
-
-  purchasePrice Decimal @db.Decimal(10, 2)
-
-  sellingPrice Decimal? @db.Decimal(10, 2)
-
+  id                String    @id @default(uuid())
+  batchNumber       String
+  quantity          Int       @default(0)
+  purchasePrice     Decimal   @db.Decimal(10, 2)
+  sellingPrice      Decimal?  @db.Decimal(10, 2)
   manufacturingDate DateTime?
+  expiryDate        DateTime
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
-  expiryDate DateTime
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  corporationId String
 
   branchId String
-  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  branch   Branch @relation(fields: [branchId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   medicineId String
-  medicine   Medicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  medicine   Medicine @relation(fields: [medicineId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   stockMovements  StockMovement[]
   adjustmentItems StockAdjustmentItem[]
-
-  transfersFrom StockTransferItem[] @relation("TransferSourceBatch")
-  transfersTo   StockTransferItem[] @relation("TransferDestinationBatch")
-
-  saleItems   SaleItem[]
-  returnItems SaleReturnItem[]
+  transfersFrom   StockTransferItem[]   @relation("TransferSourceBatch")
+  transfersTo     StockTransferItem[]   @relation("TransferDestinationBatch")
+  saleItems       SaleItem[]
+  returnItems     SaleReturnItem[]
 
   @@unique([branchId, medicineId, batchNumber])
+  @@unique([id, corporationId])
+  @@unique([id, branchId, medicineId, corporationId])
   @@index([branchId])
   @@index([medicineId])
   @@index([expiryDate])
+  @@index([corporationId])
 }
 
 model Supplier {
@@ -512,6 +518,7 @@ model Supplier {
   purchases Purchase[]
 
   @@unique([corporationId, name])
+  @@unique([id, corporationId])
   @@index([corporationId])
 }
 
@@ -534,16 +541,17 @@ model Purchase {
   corporationId String
   corporation   Corporation @relation(fields: [corporationId], references: [id], onDelete: Restrict)
 
-  branchId String
-  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
-
+  branchId   String
   supplierId String
-  supplier   Supplier @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+
+  branch   Branch   @relation(fields: [branchId, corporationId], references: [id, corporationId], onDelete: Restrict)
+  supplier Supplier @relation(fields: [supplierId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   items PurchaseItem[]
 
   payments PurchasePayment[]
 
+  @@unique([id, corporationId])
   @@index([corporationId])
   @@index([branchId])
   @@index([supplierId])
@@ -565,13 +573,15 @@ model PurchaseItem {
   createdAt DateTime @default(now())
 
   purchaseId String
-  purchase   Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
-
   medicineId String
-  medicine   Medicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+
+  corporationId String
+  purchase      Purchase @relation(fields: [purchaseId, corporationId], references: [id, corporationId], onDelete: Restrict)
+  medicine      Medicine @relation(fields: [medicineId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   @@index([purchaseId])
   @@index([medicineId])
+  @@index([corporationId])
 }
 
 model StockMovement {
@@ -584,15 +594,19 @@ model StockMovement {
 
   createdAt DateTime @default(now())
 
+  corporationId String
+
   branchId String
-  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  branch   Branch @relation(fields: [branchId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   medicineId String
-  medicine   Medicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  medicine   Medicine @relation(fields: [medicineId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   batchId String?
-  batch   InventoryBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  batch   InventoryBatch? @relation(fields: [batchId, branchId, medicineId, corporationId], references: [id, branchId, medicineId, corporationId], onDelete: Restrict)
 
+  @@unique([id, corporationId])
+  @@index([corporationId])
   @@index([branchId])
   @@index([medicineId])
   @@index([batchId])
@@ -607,11 +621,15 @@ model StockAdjustment {
   notes            String?
   createdAt        DateTime @default(now())
 
+  corporationId String
+
   branchId String
-  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  branch   Branch @relation(fields: [branchId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   items StockAdjustmentItem[]
 
+  @@unique([id, branchId, corporationId])
+  @@index([corporationId])
   @@index([branchId])
 }
 
@@ -624,16 +642,21 @@ model StockAdjustmentItem {
 
   notes String?
 
-  adjustmentId String
-  adjustment   StockAdjustment @relation(fields: [adjustmentId], references: [id], onDelete: Cascade)
+  adjustmentId  String
+  branchId      String
+  corporationId String
+
+  adjustment StockAdjustment @relation(fields: [adjustmentId, branchId, corporationId], references: [id, branchId, corporationId], onDelete: Cascade)
 
   medicineId String
-  medicine   Medicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  medicine   Medicine @relation(fields: [medicineId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   batchId String?
-  batch   InventoryBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  batch   InventoryBatch? @relation(fields: [batchId, branchId, medicineId, corporationId], references: [id, branchId, medicineId, corporationId], onDelete: Restrict)
 
   @@index([adjustmentId])
+  @@index([corporationId])
+  @@index([branchId])
   @@index([medicineId])
   @@index([batchId])
 }
@@ -711,6 +734,7 @@ model Customer {
   prescriptions     Prescription[]
   marketplaceOrders MarketplaceOrder[]
 
+  @@unique([id, corporationId])
   @@index([corporationId])
   @@index([phone])
   @@index([email])
@@ -757,13 +781,16 @@ model Sale {
   corporation   Corporation @relation(fields: [corporationId], references: [id], onDelete: Restrict)
 
   branchId String
-  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
 
   userId String
-  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   customerId String?
-  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  branch Branch @relation(fields: [branchId, corporationId], references: [id, corporationId], onDelete: Restrict)
+
+  user User @relation(fields: [userId, corporationId], references: [id, corporationId], onDelete: Restrict)
+
+  customer Customer? @relation(fields: [customerId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   items SaleItem[]
 
@@ -774,6 +801,7 @@ model Sale {
   channel SaleChannel  @default(IN_STORE)
   returns SaleReturn[]
 
+  @@unique([id, branchId, corporationId])
   @@index([corporationId])
   @@index([branchId])
   @@index([userId])
@@ -793,20 +821,29 @@ model SaleItem {
   returnItems SaleReturnItem[]
 
   saleId String
-  sale   Sale   @relation(fields: [saleId], references: [id], onDelete: Cascade)
 
   medicineId String
-  medicine   Medicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
 
   batchId String
-  batch   InventoryBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
 
-saleDiscount Decimal @default(0) @db.Decimal(12, 2)
-taxAmount    Decimal @default(0) @db.Decimal(12, 2)
+  saleDiscount Decimal @default(0) @db.Decimal(12, 2)
+  taxAmount    Decimal @default(0) @db.Decimal(12, 2)
 
+  corporationId String
+  branchId      String
+
+  sale Sale? @relation(fields: [saleId, branchId, corporationId], references: [id, branchId, corporationId], onDelete: Restrict)
+
+  medicine Medicine? @relation(fields: [medicineId, corporationId], references: [id, corporationId], onDelete: Restrict)
+
+  batch InventoryBatch? @relation(fields: [batchId, branchId, medicineId, corporationId], references: [id, branchId, medicineId, corporationId], onDelete: Restrict)
+
+  @@unique([id, branchId, corporationId])
   @@index([saleId])
   @@index([medicineId])
   @@index([batchId])
+  @@index([corporationId])
+  @@index([branchId])
 }
 
 model SalePayment {
@@ -818,15 +855,20 @@ model SalePayment {
   paidAt    DateTime      @default(now())
   createdAt DateTime      @default(now())
 
+  corporationId String
+  branchId      String
+
   cashSessionId String?
   cashSession   CashSession? @relation(fields: [cashSessionId], references: [id], onDelete: Restrict)
 
   saleId String
-  sale   Sale   @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  sale   Sale?  @relation(fields: [saleId, branchId, corporationId], references: [id, branchId, corporationId], onDelete: Restrict)
 
   @@index([saleId])
   @@index([method])
   @@index([paidAt])
+  @@index([corporationId])
+  @@index([branchId])
 }
 
 model Invoice {
@@ -1058,13 +1100,18 @@ model SaleReturn {
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
 
-  saleId String
-  sale   Sale   @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  saleId        String
+  branchId      String
+  corporationId String
+
+  sale Sale @relation(fields: [saleId, branchId, corporationId], references: [id, branchId, corporationId], onDelete: Restrict)
 
   items  SaleReturnItem[]
   refund Refund?
 
+  @@unique([id, branchId, corporationId])
   @@index([saleId])
+  @@index([corporationId, branchId])
   @@index([status])
   @@index([createdAt])
 }
@@ -1077,18 +1124,23 @@ model SaleReturnItem {
   restock     Boolean @default(false)
   notes       String?
 
-  returnId   String
-  saleReturn SaleReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  returnId      String
+  saleItemId    String
+  batchId       String
+  medicineId    String
+  branchId      String
+  corporationId String
 
-  saleItemId String
-  saleItem   SaleItem @relation(fields: [saleItemId], references: [id], onDelete: Restrict)
+  saleReturn SaleReturn @relation(fields: [returnId, branchId, corporationId], references: [id, branchId, corporationId], onDelete: Cascade)
 
-  batchId String
-  batch   InventoryBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  saleItem SaleItem @relation(fields: [saleItemId, branchId, corporationId], references: [id, branchId, corporationId], onDelete: Restrict)
+
+  batch InventoryBatch @relation(fields: [batchId, branchId, medicineId, corporationId], references: [id, branchId, medicineId, corporationId], onDelete: Restrict)
 
   @@index([returnId])
   @@index([saleItemId])
   @@index([batchId])
+  @@index([corporationId, branchId])
 }
 
 model Refund {
@@ -1102,9 +1154,14 @@ model Refund {
   refundedAt   DateTime?
   createdAt    DateTime      @default(now())
 
-  returnId   String     @unique
-  saleReturn SaleReturn @relation(fields: [returnId], references: [id], onDelete: Restrict)
+  returnId      String @unique
+  branchId      String
+  corporationId String
 
+  saleReturn SaleReturn @relation(fields: [returnId, branchId, corporationId], references: [id, branchId, corporationId], onDelete: Restrict)
+
+  @@unique([returnId, branchId, corporationId])
+  @@index([corporationId, branchId])
   @@index([status])
   @@index([createdAt])
 }
@@ -1245,6 +1302,7 @@ model TaxRate {
   medicines Medicine[]
 
   @@unique([corporationId, code])
+  @@unique([id, corporationId])
   @@index([corporationId])
   @@index([isActive])
 }
@@ -1259,11 +1317,14 @@ model PurchasePayment {
   createdAt DateTime      @default(now())
 
   purchaseId String
-  purchase   Purchase @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+
+  corporationId String
+  purchase      Purchase @relation(fields: [purchaseId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   @@index([purchaseId])
   @@index([method])
   @@index([paidAt])
+  @@index([corporationId])
 }
 
 model AuditLog {
@@ -1365,16 +1426,17 @@ model Member {
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   userId         String
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId, organizationId], references: [id, corporationId], onDelete: Cascade)
 
   branchId String?
-  branch   Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  branch   Branch? @relation(fields: [branchId, organizationId], references: [id, corporationId], onDelete: Restrict)
 
   role        String       @default("member")
   createdAt   DateTime
   memberRoles MemberRole[]
 
   @@unique([organizationId, userId])
+  @@unique([id, organizationId])
   @@index([organizationId])
   @@index([userId])
   @@index([branchId])
@@ -1382,18 +1444,23 @@ model Member {
 }
 
 model MemberRole {
-  id               String                     @id
-  memberId         String
-  member           Member                     @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  id       String @id
+  memberId String
+
+  member Member @relation(fields: [memberId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
   role             String
   roleDefinitionId String
-  roleDefinition   OrganizationRoleDefinition @relation(fields: [roleDefinitionId], references: [id], onDelete: Cascade)
+  roleDefinition   OrganizationRoleDefinition @relation(fields: [roleDefinitionId, organizationId], references: [id, organizationId], onDelete: Cascade)
   createdAt        DateTime                   @default(now())
+
+  organizationId String
 
   @@unique([memberId, role])
   @@unique([memberId, roleDefinitionId])
   @@index([role])
   @@index([roleDefinitionId])
+  @@index([organizationId])
   @@map("member_role")
 }
 
@@ -1422,7 +1489,7 @@ model OrganizationRole {
   role             String
   permission       String
   roleDefinitionId String?
-  roleDefinition   OrganizationRoleDefinition? @relation(fields: [roleDefinitionId], references: [id], onDelete: Cascade)
+  roleDefinition   OrganizationRoleDefinition? @relation(fields: [roleDefinitionId, organizationId], references: [id, organizationId], onDelete: Cascade)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1449,6 +1516,7 @@ model OrganizationRoleDefinition {
   organizationRoles OrganizationRole[]
 
   @@unique([organizationId, name])
+  @@unique([id, organizationId])
   @@index([organizationId])
   @@map("organization_role_definition")
 }

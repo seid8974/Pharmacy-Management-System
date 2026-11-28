@@ -6,42 +6,96 @@ import type {
   StockAdjustmentQueryInput,
 } from "../schemas/stockAdjustment.schema";
 
-async function checkBranchAccess(
+/**
+ * Resolve the user's branch access from Better Auth membership.
+ * HQ_ADMIN can access all active branches in the organization.
+ * Other members can access only their assigned active branch.
+ */
+async function getAdjustmentAccess(
   userId: string,
   corporationId: string,
-  branchId: string,
+  requestedBranchId?: string,
 ) {
-  const userRoles = await prisma.userRole.findMany({
-    where: { userId },
-    include: { role: true },
-  });
-
-  const isHQAdmin = userRoles.some((item) => item.role.name === "HQ_ADMIN");
-
-  const branch = await prisma.branch.findFirst({
+  const membership = await prisma.member.findUnique({
     where: {
-      id: branchId,
-      corporationId,
-      isActive: true,
+      organizationId_userId: {
+        organizationId: corporationId,
+        userId,
+      },
+    },
+    include: {
+      memberRoles: {
+        select: {
+          role: true,
+          roleDefinition: {
+            select: { name: true },
+          },
+        },
+      },
     },
   });
 
-  if (!branch) {
-    throw new Error("Branch not found or inactive.");
+  if (!membership) {
+    throw new Error("You are not a member of this organization.");
   }
+
+  const assignedRoles = new Set([
+    membership.role,
+    ...membership.memberRoles.flatMap((item) => [
+      item.role,
+      item.roleDefinition.name,
+    ]),
+  ]);
+
+  const isHQAdmin = assignedRoles.has("HQ_ADMIN");
 
   if (isHQAdmin) {
-    return;
+    if (requestedBranchId) {
+      const branch = await prisma.branch.findFirst({
+        where: {
+          id: requestedBranchId,
+          corporationId,
+          isActive: true,
+        },
+        select: { id: true },
+      });
+
+      if (!branch) {
+        throw new Error("Branch not found or inactive.");
+      }
+    }
+
+    return {
+      isHQAdmin: true,
+      branchId: requestedBranchId ?? null,
+    };
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { branchId: true },
+  if (!membership.branchId) {
+    throw new Error("You are not assigned to a branch.");
+  }
+
+  if (requestedBranchId && requestedBranchId !== membership.branchId) {
+    throw new Error("You cannot access another branch's stock adjustments.");
+  }
+
+  const branch = await prisma.branch.findFirst({
+    where: {
+      id: membership.branchId,
+      corporationId,
+      isActive: true,
+    },
+    select: { id: true },
   });
 
-  if (!user?.branchId || user.branchId !== branchId) {
-    throw new Error("You cannot access this branch.");
+  if (!branch) {
+    throw new Error("Your assigned branch is unavailable.");
   }
+
+  return {
+    isHQAdmin: false,
+    branchId: branch.id,
+  };
 }
 
 export const createStockAdjustment = async (
@@ -49,7 +103,7 @@ export const createStockAdjustment = async (
   corporationId: string,
   userId: string,
 ) => {
-  await checkBranchAccess(userId, corporationId, data.branchId);
+  await getAdjustmentAccess(userId, corporationId, data.branchId);
 
   const batchIds = data.items.map((item) => item.batchId);
 
@@ -63,6 +117,8 @@ export const createStockAdjustment = async (
     const adjustmentNumber = `ADJ-${Date.now()}-${randomUUID().slice(0, 8)}`;
 
     const adjustmentItems: {
+      branchId: string;
+      corporationId: string;
       medicineId: string;
       batchId: string;
       systemQuantity: number;
@@ -72,29 +128,32 @@ export const createStockAdjustment = async (
     }[] = [];
 
     for (const item of data.items) {
+      // Confirm the batch, branch, medicine and organization all match.
       const batch = await tx.inventoryBatch.findFirst({
         where: {
           id: item.batchId,
+          corporationId,
           branchId: data.branchId,
           medicineId: item.medicineId,
-          medicine: { corporationId },
         },
       });
 
       if (!batch) {
         throw new Error(
-          "Inventory batch not found for this medicine and branch.",
+          "Inventory batch not found for this medicine, branch and organization.",
         );
       }
 
       const systemQuantity = batch.quantity;
       const difference = item.actualQuantity - systemQuantity;
 
-      // Update the batch only if its quantity has not changed
-      // since we read it.
+      // Optimistic concurrency check: do not overwrite a changed batch.
       const batchUpdate = await tx.inventoryBatch.updateMany({
         where: {
           id: batch.id,
+          corporationId,
+          branchId: data.branchId,
+          medicineId: item.medicineId,
           quantity: systemQuantity,
         },
         data: {
@@ -108,10 +167,11 @@ export const createStockAdjustment = async (
         );
       }
 
-      // Update the branch's inventory summary.
+      // Update the branch's inventory summary within the same organization.
       if (difference !== 0) {
         const inventoryUpdate = await tx.inventory.updateMany({
           where: {
+            corporationId,
             branchId: data.branchId,
             medicineId: item.medicineId,
             ...(difference < 0
@@ -131,6 +191,8 @@ export const createStockAdjustment = async (
       }
 
       adjustmentItems.push({
+        branchId: data.branchId,
+        corporationId,
         medicineId: item.medicineId,
         batchId: item.batchId,
         systemQuantity,
@@ -145,6 +207,7 @@ export const createStockAdjustment = async (
         adjustmentNumber,
         reason: data.reason,
         ...(data.notes !== undefined ? { notes: data.notes } : {}),
+        corporationId,
         branchId: data.branchId,
         items: {
           create: adjustmentItems,
@@ -161,7 +224,7 @@ export const createStockAdjustment = async (
       },
     });
 
-    // Record every non-zero change in the stock movement history.
+    // Record every non-zero change in stock movement history.
     for (const item of adjustmentItems) {
       if (item.difference === 0) {
         continue;
@@ -175,6 +238,7 @@ export const createStockAdjustment = async (
           notes: [`Reason: ${data.reason}`, item.notes]
             .filter(Boolean)
             .join(" | "),
+          corporationId,
           branchId: data.branchId,
           medicineId: item.medicineId,
           batchId: item.batchId,
@@ -191,33 +255,15 @@ export const getAllStockAdjustments = async (
   corporationId: string,
   userId: string,
 ) => {
-  const userRoles = await prisma.userRole.findMany({
-    where: { userId },
-    include: { role: true },
-  });
-
-  const isHQAdmin = userRoles.some((item) => item.role.name === "HQ_ADMIN");
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { branchId: true },
-  });
-
-  if (!isHQAdmin && !user?.branchId) {
-    throw new Error("You are not assigned to a branch.");
-  }
-
-  if (!isHQAdmin && data.branchId && data.branchId !== user!.branchId) {
-    throw new Error("You cannot access another branch's adjustments.");
-  }
+  const access = await getAdjustmentAccess(
+    userId,
+    corporationId,
+    data.branchId,
+  );
 
   const where = {
     branch: { corporationId },
-    ...(isHQAdmin
-      ? data.branchId
-        ? { branchId: data.branchId }
-        : {}
-      : { branchId: user!.branchId! }),
+    ...(access.branchId ? { branchId: access.branchId } : {}),
   };
 
   const skip = (data.page - 1) * data.limit;
@@ -277,7 +323,7 @@ export const getStockAdjustmentById = async (
     return null;
   }
 
-  await checkBranchAccess(userId, corporationId, adjustment.branchId);
+  await getAdjustmentAccess(userId, corporationId, adjustment.branchId);
 
   return adjustment;
 };

@@ -7,6 +7,53 @@ import {
 import * as branchService from "../services/branch.service";
 
 import { recordAudit } from "../lib/audit";
+import prisma from "../config/prisma";
+
+const isHQAdmin = async (req: Request): Promise<boolean> => {
+  const userId = req.authSession?.user.id;
+  const organizationId = req.organizationId;
+
+  if (!userId || !organizationId) {
+    return false;
+  }
+
+  const membership = await prisma.member.findUnique({
+    where: {
+      organizationId_userId: {
+        organizationId,
+        userId,
+      },
+    },
+    select: {
+      role: true,
+      memberRoles: {
+        where: {
+          roleDefinition: {
+            organizationId,
+          },
+        },
+        select: {
+          roleDefinition: {
+            select: {
+              name: true,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (!membership) {
+    return false;
+  }
+
+  return (
+    membership.role === "HQ_ADMIN" ||
+    membership.memberRoles.some(
+      (item) => item.roleDefinition.name === "HQ_ADMIN",
+    )
+  );
+};
 
 export const createBranch = async (
   req: Request,
@@ -60,16 +107,30 @@ export const getBranches = async (
   next: NextFunction,
 ) => {
   try {
-    const branchId = req.memberBranchId || undefined;
+    const hqAdmin = await isHQAdmin(req);
+
+    // HQ_ADMIN can see every branch in the organization.
+    if (hqAdmin) {
+      const branches = await branchService.getBranches(
+        req.organizationId!,
+      );
+
+      return res.status(200).json({ branches });
+    }
+
+    // Other authorized users must have an assigned branch.
+    if (!req.memberBranchId) {
+      return res.status(403).json({
+        message: "You do not have an assigned branch.",
+      });
+    }
 
     const branches = await branchService.getBranches(
       req.organizationId!,
-      branchId,
+      req.memberBranchId,
     );
 
-    return res.status(200).json({
-      branches,
-    });
+    return res.status(200).json({ branches });
   } catch (error) {
     return next(error);
   }
@@ -86,8 +147,21 @@ export const getBranchById = async (
       req.params.id as string,
     );
 
-    // Branch managers cannot view another branch.
-    if (!branch || (req.memberBranchId && req.memberBranchId !== branch.id)) {
+    if (!branch) {
+      return res.status(404).json({
+        message: "Branch not found",
+      });
+    }
+
+    const hqAdmin = await isHQAdmin(req);
+
+    // HQ_ADMIN can view every branch in the organization.
+    if (hqAdmin) {
+      return res.status(200).json({ branch });
+    }
+
+    // Other users can only view their assigned branch.
+    if (!req.memberBranchId || req.memberBranchId !== branch.id) {
       return res.status(404).json({
         message: "Branch not found",
       });

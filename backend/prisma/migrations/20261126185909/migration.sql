@@ -1,0 +1,4 @@
+-- Reconciliation placeholder.
+-- The original migration failed and was rolled back.
+-- No schema changes are required here because the Sale composite
+-- unique constraint and dependent foreign keys are already correct.

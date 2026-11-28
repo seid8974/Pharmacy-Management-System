@@ -1,4 +1,3 @@
-
 import prisma from "../config/prisma";
 import type { StockMovementQueryInput } from "../schemas/stockMovement.schema";
 
@@ -66,13 +65,8 @@ async function getMovementAccess(
     throw new Error("You are not assigned to a branch.");
   }
 
-  if (
-    requestedBranchId &&
-    requestedBranchId !== membership.branchId
-  ) {
-    throw new Error(
-      "You cannot access another branch's stock movements.",
-    );
+  if (requestedBranchId && requestedBranchId !== membership.branchId) {
+    throw new Error("You cannot access another branch's stock movements.");
   }
 
   const branch = await prisma.branch.findFirst({
@@ -94,6 +88,30 @@ async function getMovementAccess(
   };
 }
 
+function assertMovementBatchConsistency(
+  movement: {
+    branchId: string;
+    medicineId: string;
+    batch: {
+      corporationId: string;
+      branchId: string;
+      medicineId: string;
+    } | null;
+  },
+  corporationId: string,
+) {
+  if (
+    movement.batch &&
+    (movement.batch.corporationId !== corporationId ||
+      movement.batch.branchId !== movement.branchId ||
+      movement.batch.medicineId !== movement.medicineId)
+  ) {
+    throw new Error(
+      "Stock movement has an inconsistent inventory batch relationship.",
+    );
+  }
+}
+
 export const getAllStockMovements = async (
   data: StockMovementQueryInput,
   corporationId: string,
@@ -103,18 +121,18 @@ export const getAllStockMovements = async (
     throw new Error("Start date cannot be after end date.");
   }
 
-  const access = await getMovementAccess(
-    userId,
-    corporationId,
-    data.branchId,
-  );
+  const access = await getMovementAccess(userId, corporationId, data.branchId);
 
   const where = {
     ...(access.branchId ? { branchId: access.branchId } : {}),
     ...(data.medicineId ? { medicineId: data.medicineId } : {}),
     ...(data.type ? { type: data.type } : {}),
+
     branch: { corporationId },
     medicine: { corporationId },
+
+    OR: [{ batchId: null }, { batch: { is: { corporationId } } }],
+
     ...(data.startDate || data.endDate
       ? {
           createdAt: {
@@ -141,8 +159,13 @@ export const getAllStockMovements = async (
       skip,
       take: data.limit,
     }),
+
     prisma.stockMovement.count({ where }),
   ]);
+
+  for (const movement of movements) {
+    assertMovementBatchConsistency(movement, corporationId);
+  }
 
   return {
     data: movements,
@@ -165,6 +188,7 @@ export const getStockMovementById = async (
       id,
       branch: { corporationId },
       medicine: { corporationId },
+      OR: [{ batchId: null }, { batch: { is: { corporationId } } }],
     },
     include: {
       medicine: true,
@@ -176,6 +200,8 @@ export const getStockMovementById = async (
   if (!movement) {
     return null;
   }
+
+  assertMovementBatchConsistency(movement, corporationId);
 
   const access = await getMovementAccess(
     userId,

@@ -76,32 +76,35 @@ export const updateCategory = async (
   corporationId: string,
   data: UpdateMedicineCategoryInput,
 ) => {
-  const category = await prisma.medicineCategory.findUnique({
-    where: { id, corporationId },
+  const result = await prisma.medicineCategory.updateMany({
+    where: {
+      id,
+      corporationId,
+    },
+    data: {
+      ...(data.name !== undefined && { name: data.name }),
+      ...(data.description !== undefined && {
+        description: data.description,
+      }),
+    },
   });
 
-  if (!category) {
+  if (result.count === 0) {
     throw new Error("Medicine category not found");
   }
 
-  return await prisma.medicineCategory.update({
-    where: { id },
-    data: {
-      ...(data.name !== undefined && { name: data.name }),
-      ...(data.description !== undefined && { description: data.description }),
-    },
+  return prisma.medicineCategory.findFirstOrThrow({
+    where: { id, corporationId },
   });
 };
 
 // Delete category
 export const deleteCategory = async (id: string, corporationId: string) => {
-  const category = await prisma.medicineCategory.findUnique({
+  const category = await prisma.medicineCategory.findFirst({
     where: { id, corporationId },
     include: {
       _count: {
-        select: {
-          medicines: true,
-        },
+        select: { medicines: true },
       },
     },
   });
@@ -114,7 +117,16 @@ export const deleteCategory = async (id: string, corporationId: string) => {
     throw new Error("Cannot delete category because it contains medicines");
   }
 
-  return await prisma.medicineCategory.delete({
-    where: { id },
+  const result = await prisma.medicineCategory.deleteMany({
+    where: {
+      id,
+      corporationId,
+    },
   });
+
+  if (result.count === 0) {
+    throw new Error("Medicine category not found");
+  }
+
+  return { message: "Medicine category deleted successfully" };
 };

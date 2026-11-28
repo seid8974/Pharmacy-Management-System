@@ -40,10 +40,7 @@ export const getTaxRates = async (corporationId: string) => {
   });
 };
 
-export const getTaxRateById = async (
-  id: string,
-  corporationId: string,
-) => {
+export const getTaxRateById = async (id: string, corporationId: string) => {
   const taxRate = await prisma.taxRate.findFirst({
     where: { id, corporationId },
     include: {
@@ -61,14 +58,11 @@ export const updateTaxRate = async (
   corporationId: string,
   data: UpdateTaxRateInput,
 ) => {
-  const existing = await prisma.taxRate.findFirst({
-    where: { id, corporationId },
-  });
-
-  if (!existing) throw new Error("Tax rate not found.");
-
-  return prisma.taxRate.update({
-    where: { id },
+  const result = await prisma.taxRate.updateMany({
+    where: {
+      id,
+      corporationId,
+    },
     data: {
       ...(data.name !== undefined && { name: data.name }),
       ...(data.code !== undefined && { code: data.code }),
@@ -80,15 +74,24 @@ export const updateTaxRate = async (
       }),
     },
   });
+
+  if (result.count === 0) {
+    throw new Error("Tax rate not found.");
+  }
+
+  return prisma.taxRate.findFirstOrThrow({
+    where: { id, corporationId },
+  });
 };
 
-export const setDefaultTaxRate = async (
-  id: string,
-  corporationId: string,
-) => {
+export const setDefaultTaxRate = async (id: string, corporationId: string) => {
   return prisma.$transaction(async (tx: Tx) => {
     const taxRate = await tx.taxRate.findFirst({
-      where: { id, corporationId, isActive: true },
+      where: {
+        id,
+        corporationId,
+        isActive: true,
+      },
     });
 
     if (!taxRate) {
@@ -100,9 +103,20 @@ export const setDefaultTaxRate = async (
       data: { isDefault: false },
     });
 
-    return tx.taxRate.update({
-      where: { id },
+    const result = await tx.taxRate.updateMany({
+      where: {
+        id,
+        corporationId,
+      },
       data: { isDefault: true },
+    });
+
+    if (result.count === 0) {
+      throw new Error("Tax rate not found.");
+    }
+
+    return tx.taxRate.findFirstOrThrow({
+      where: { id, corporationId },
     });
   });
 };
@@ -116,7 +130,9 @@ export const updateTaxRateStatus = async (
     where: { id, corporationId },
   });
 
-  if (!existing) throw new Error("Tax rate not found.");
+  if (!existing) {
+    throw new Error("Tax rate not found.");
+  }
 
   if (!isActive && existing.isDefault) {
     throw new Error(
@@ -124,8 +140,19 @@ export const updateTaxRateStatus = async (
     );
   }
 
-  return prisma.taxRate.update({
-    where: { id },
+  const result = await prisma.taxRate.updateMany({
+    where: {
+      id,
+      corporationId,
+    },
     data: { isActive },
+  });
+
+  if (result.count === 0) {
+    throw new Error("Tax rate not found.");
+  }
+
+  return prisma.taxRate.findFirstOrThrow({
+    where: { id, corporationId },
   });
 };
