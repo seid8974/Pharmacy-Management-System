@@ -6,12 +6,14 @@ const validateCashSession = async (
   tx: Prisma.TransactionClient,
   cashSessionId: string | undefined,
   branchId: string,
+  corporationId: string,
   method: string,
 ) => {
   if (method !== "CASH") {
     if (cashSessionId) {
       throw new Error("Cash sessions can only be used for cash payments.");
     }
+
     return null;
   }
 
@@ -25,6 +27,9 @@ const validateCashSession = async (
       status: "OPEN",
       register: {
         branchId,
+        branch: {
+          corporationId,
+        },
         isActive: true,
       },
     },
@@ -78,6 +83,7 @@ export const addPayment = async (
         tx,
         data.cashSessionId,
         sale.branchId,
+        corporationId,
         data.method,
       );
 

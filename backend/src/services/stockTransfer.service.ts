@@ -71,8 +71,7 @@ async function findTransfer(id: string, corporationId: string) {
   return prisma.stockTransfer.findFirst({
     where: {
       id,
-      fromBranch: { corporationId },
-      toBranch: { corporationId },
+      corporationId,
     },
     include: {
       fromBranch: true,
@@ -84,6 +83,38 @@ async function findTransfer(id: string, corporationId: string) {
           destinationBatch: true,
         },
       },
+    },
+  });
+}
+
+// Update a transfer using its tenant-safe composite unique key
+async function updateTransfer(
+  id: string,
+  corporationId: string,
+  fromBranchId: string,
+  toBranchId: string,
+  data: Parameters<typeof prisma.stockTransfer.update>[0]["data"],
+) {
+  const result = await prisma.stockTransfer.updateMany({
+    where: {
+      id,
+      corporationId,
+      fromBranchId,
+      toBranchId,
+    },
+    data,
+  });
+
+  if (result.count !== 1) {
+    throw new Error("Stock transfer not found or could not be updated.");
+  }
+
+  return prisma.stockTransfer.findFirstOrThrow({
+    where: {
+      id,
+      corporationId,
+      fromBranchId,
+      toBranchId,
     },
   });
 }
@@ -124,6 +155,7 @@ export const createStockTransfer = async (
         id: item.sourceBatchId,
         branchId: data.fromBranchId,
         medicineId: item.medicineId,
+        corporationId,
         medicine: {
           corporationId,
           isActive: true,
@@ -149,32 +181,49 @@ export const createStockTransfer = async (
   }
 
   const transferNumber = `TRF-${Date.now()}-${randomUUID().slice(0, 8)}`;
-
-  return prisma.stockTransfer.create({
-    data: {
-      transferNumber,
-      status: "REQUESTED",
-      fromBranchId: data.fromBranchId,
-      toBranchId: data.toBranchId,
-      ...(data.notes !== undefined ? { notes: data.notes } : {}),
-      items: {
-        create: data.items.map((item) => ({
-          medicineId: item.medicineId,
-          sourceBatchId: item.sourceBatchId,
-          quantity: item.quantity,
-        })),
+  return prisma.$transaction(async (tx) => {
+    const transfer = await tx.stockTransfer.create({
+      data: {
+        transferNumber,
+        status: "REQUESTED",
+        corporationId,
+        fromBranchId: data.fromBranchId,
+        toBranchId: data.toBranchId,
+        notes: data.notes ?? null,
       },
-    },
-    include: {
-      fromBranch: true,
-      toBranch: true,
-      items: {
-        include: {
-          medicine: true,
-          sourceBatch: true,
+    });
+
+    await tx.stockTransferItem.createMany({
+      data: data.items.map((item) => ({
+        corporationId,
+        transferId: transfer.id,
+        fromBranchId: data.fromBranchId,
+        toBranchId: data.toBranchId,
+        medicineId: item.medicineId,
+        sourceBatchId: item.sourceBatchId,
+        quantity: item.quantity,
+      })),
+    });
+
+    return tx.stockTransfer.findFirstOrThrow({
+      where: {
+        id: transfer.id,
+        corporationId,
+        fromBranchId: data.fromBranchId,
+        toBranchId: data.toBranchId,
+      },
+      include: {
+        fromBranch: true,
+        toBranch: true,
+        items: {
+          include: {
+            medicine: true,
+            sourceBatch: true,
+            destinationBatch: true,
+          },
         },
       },
-    },
+    });
   });
 };
 
@@ -190,12 +239,7 @@ export const getAllStockTransfers = async (
     await checkBranchAccess(userId, corporationId, data.branchId);
   }
 
-  const conditions: any[] = [
-    {
-      fromBranch: { corporationId },
-      toBranch: { corporationId },
-    },
-  ];
+  const conditions: any[] = [{ corporationId }];
 
   if (data.status) {
     conditions.push({ status: data.status });
@@ -216,7 +260,6 @@ export const getAllStockTransfers = async (
   }
 
   const where = { AND: conditions };
-
   const skip = (data.page - 1) * data.limit;
 
   const [transfers, total] = await prisma.$transaction([
@@ -282,21 +325,29 @@ export const approveStockTransfer = async (
 ) => {
   const transfer = await findTransfer(id, corporationId);
 
-  if (!transfer) throw new Error("Stock transfer not found.");
+  if (!transfer) {
+    throw new Error("Stock transfer not found.");
+  }
 
   await checkBranchAccess(userId, corporationId, transfer.fromBranchId);
 
-  if (transfer.status !== "REQUESTED") {
-    throw new Error("Only requested transfers can be approved.");
-  }
-
-  return prisma.stockTransfer.update({
-    where: { id },
+  const result = await prisma.stockTransfer.updateMany({
+    where: {
+      id,
+      corporationId,
+      status: "REQUESTED",
+    },
     data: {
       status: "APPROVED",
       approvedAt: new Date(),
     },
   });
+
+  if (result.count !== 1) {
+    throw new Error("Transfer is no longer in the requested status.");
+  }
+
+  return findTransfer(id, corporationId);
 };
 
 // 5. Dispatch a transfer
@@ -309,19 +360,38 @@ export const dispatchStockTransfer = async (
     const transfer = await tx.stockTransfer.findFirst({
       where: {
         id,
-        fromBranch: { corporationId },
-        toBranch: { corporationId },
+        corporationId,
       },
       include: {
-        items: { include: { sourceBatch: true } },
+        items: {
+          include: {
+            sourceBatch: true,
+          },
+        },
       },
     });
 
-    if (!transfer) throw new Error("Stock transfer not found.");
+    if (!transfer) {
+      throw new Error("Stock transfer not found.");
+    }
 
     await checkBranchAccess(userId, corporationId, transfer.fromBranchId);
 
-    if (transfer.status !== "APPROVED") {
+    // Change status first to prevent duplicate dispatch.
+    // If a later operation fails, the transaction rolls back.
+    const statusUpdate = await tx.stockTransfer.updateMany({
+      where: {
+        id,
+        corporationId,
+        status: "APPROVED",
+      },
+      data: {
+        status: "IN_TRANSIT",
+        dispatchedAt: new Date(),
+      },
+    });
+
+    if (statusUpdate.count !== 1) {
       throw new Error("Only approved transfers can be dispatched.");
     }
 
@@ -331,6 +401,7 @@ export const dispatchStockTransfer = async (
           id: item.sourceBatchId,
           branchId: transfer.fromBranchId,
           medicineId: item.medicineId,
+          corporationId,
           quantity: { gte: item.quantity },
         },
         data: {
@@ -348,6 +419,7 @@ export const dispatchStockTransfer = async (
         where: {
           branchId: transfer.fromBranchId,
           medicineId: item.medicineId,
+          corporationId,
           stockQuantity: { gte: item.quantity },
         },
         data: {
@@ -373,11 +445,17 @@ export const dispatchStockTransfer = async (
       });
     }
 
-    return tx.stockTransfer.update({
-      where: { id },
-      data: {
-        status: "IN_TRANSIT",
-        dispatchedAt: new Date(),
+    return tx.stockTransfer.findFirstOrThrow({
+      where: {
+        id: transfer.id,
+        corporationId,
+        fromBranchId: transfer.fromBranchId,
+        toBranchId: transfer.toBranchId,
+      },
+      include: {
+        fromBranch: true,
+        toBranch: true,
+        items: true,
       },
     });
   });
@@ -393,32 +471,49 @@ export const receiveStockTransfer = async (
     const transfer = await tx.stockTransfer.findFirst({
       where: {
         id,
-        fromBranch: { corporationId },
-        toBranch: { corporationId },
+        corporationId,
       },
       include: {
-        items: { include: { sourceBatch: true } },
+        items: {
+          include: {
+            sourceBatch: true,
+          },
+        },
       },
     });
 
-    if (!transfer) throw new Error("Stock transfer not found.");
+    if (!transfer) {
+      throw new Error("Stock transfer not found.");
+    }
 
     await checkBranchAccess(userId, corporationId, transfer.toBranchId);
 
-    if (transfer.status !== "IN_TRANSIT") {
+    // Claim receipt before changing inventory.
+    const statusUpdate = await tx.stockTransfer.updateMany({
+      where: {
+        id,
+        corporationId,
+        status: "IN_TRANSIT",
+      },
+      data: {
+        status: "COMPLETED",
+        completedAt: new Date(),
+      },
+    });
+
+    if (statusUpdate.count !== 1) {
       throw new Error("Only in-transit transfers can be received.");
     }
 
     for (const item of transfer.items) {
       const sourceBatch = item.sourceBatch;
 
-      const existingBatch = await tx.inventoryBatch.findUnique({
+      const existingBatch = await tx.inventoryBatch.findFirst({
         where: {
-          branchId_medicineId_batchNumber: {
-            branchId: transfer.toBranchId,
-            medicineId: item.medicineId,
-            batchNumber: sourceBatch.batchNumber,
-          },
+          branchId: transfer.toBranchId,
+          medicineId: item.medicineId,
+          corporationId,
+          batchNumber: sourceBatch.batchNumber,
         },
       });
 
@@ -439,7 +534,14 @@ export const receiveStockTransfer = async (
         }
 
         destinationBatch = await tx.inventoryBatch.update({
-          where: { id: existingBatch.id },
+          where: {
+            id_branchId_medicineId_corporationId: {
+              id: existingBatch.id,
+              branchId: transfer.toBranchId,
+              medicineId: item.medicineId,
+              corporationId,
+            },
+          },
           data: {
             quantity: { increment: item.quantity },
           },
@@ -460,23 +562,40 @@ export const receiveStockTransfer = async (
         });
       }
 
-      await tx.inventory.upsert({
+      const inventoryUpdate = await tx.inventory.updateMany({
         where: {
-          branchId_medicineId: {
+          branchId: transfer.toBranchId,
+          medicineId: item.medicineId,
+          corporationId,
+        },
+        data: {
+          stockQuantity: { increment: item.quantity },
+        },
+      });
+
+      if (inventoryUpdate.count === 0) {
+        const conflictingInventory = await tx.inventory.findFirst({
+          where: {
             branchId: transfer.toBranchId,
             medicineId: item.medicineId,
           },
-        },
-        update: {
-          stockQuantity: { increment: item.quantity },
-        },
-        create: {
-          corporationId,
-          branchId: transfer.toBranchId,
-          medicineId: item.medicineId,
-          stockQuantity: item.quantity,
-        },
-      });
+        });
+
+        if (conflictingInventory) {
+          throw new Error(
+            "Destination inventory exists with inconsistent corporation ownership.",
+          );
+        }
+
+        await tx.inventory.create({
+          data: {
+            corporationId,
+            branchId: transfer.toBranchId,
+            medicineId: item.medicineId,
+            stockQuantity: item.quantity,
+          },
+        });
+      }
 
       await tx.stockMovement.create({
         data: {
@@ -491,19 +610,39 @@ export const receiveStockTransfer = async (
         },
       });
 
-      await tx.stockTransferItem.update({
-        where: { id: item.id },
+      const itemUpdate = await tx.stockTransferItem.updateMany({
+        where: {
+          id: item.id,
+          corporationId,
+          transferId: transfer.id,
+        },
         data: {
           destinationBatchId: destinationBatch.id,
         },
       });
+
+      if (itemUpdate.count !== 1) {
+        throw new Error("Could not update the stock transfer item.");
+      }
     }
 
-    return tx.stockTransfer.update({
-      where: { id },
-      data: {
-        status: "COMPLETED",
-        completedAt: new Date(),
+    return tx.stockTransfer.findFirstOrThrow({
+      where: {
+        id: transfer.id,
+        corporationId,
+        fromBranchId: transfer.fromBranchId,
+        toBranchId: transfer.toBranchId,
+      },
+      include: {
+        fromBranch: true,
+        toBranch: true,
+        items: {
+          include: {
+            medicine: true,
+            sourceBatch: true,
+            destinationBatch: true,
+          },
+        },
       },
     });
   });
@@ -518,21 +657,29 @@ export const rejectStockTransfer = async (
 ) => {
   const transfer = await findTransfer(id, corporationId);
 
-  if (!transfer) throw new Error("Stock transfer not found.");
+  if (!transfer) {
+    throw new Error("Stock transfer not found.");
+  }
 
   await checkBranchAccess(userId, corporationId, transfer.fromBranchId);
 
-  if (transfer.status !== "REQUESTED") {
-    throw new Error("Only requested transfers can be rejected.");
-  }
-
-  return prisma.stockTransfer.update({
-    where: { id },
+  const result = await prisma.stockTransfer.updateMany({
+    where: {
+      id,
+      corporationId,
+      status: "REQUESTED",
+    },
     data: {
       status: "REJECTED",
       notes: data.notes,
     },
   });
+
+  if (result.count !== 1) {
+    throw new Error("Only requested transfers can be rejected.");
+  }
+
+  return findTransfer(id, corporationId);
 };
 
 // 8. Cancel a transfer
@@ -543,16 +690,28 @@ export const cancelStockTransfer = async (
 ) => {
   const transfer = await findTransfer(id, corporationId);
 
-  if (!transfer) throw new Error("Stock transfer not found.");
+  if (!transfer) {
+    throw new Error("Stock transfer not found.");
+  }
 
   await checkBranchAccess(userId, corporationId, transfer.fromBranchId);
 
-  if (!["REQUESTED", "APPROVED"].includes(transfer.status)) {
+  const result = await prisma.stockTransfer.updateMany({
+    where: {
+      id,
+      corporationId,
+      status: {
+        in: ["REQUESTED", "APPROVED"],
+      },
+    },
+    data: {
+      status: "CANCELLED",
+    },
+  });
+
+  if (result.count !== 1) {
     throw new Error("Only requested or approved transfers can be cancelled.");
   }
 
-  return prisma.stockTransfer.update({
-    where: { id },
-    data: { status: "CANCELLED" },
-  });
+  return findTransfer(id, corporationId);
 };

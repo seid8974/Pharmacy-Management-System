@@ -13,6 +13,11 @@ const getBranchScope = async (req: Request) => {
     },
     include: {
       memberRoles: {
+        where: {
+          roleDefinition: {
+            organizationId: req.organizationId!,
+          },
+        },
         include: {
           roleDefinition: true,
         },

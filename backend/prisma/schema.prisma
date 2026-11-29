@@ -219,6 +219,9 @@ model Corporation {
   purchases Purchase[]
   customers Customer[]
 
+  stockTransfers     StockTransfer[]
+  stockTransferItems StockTransferItem[]
+
   sales               Sale[]
   prescriptions       Prescription[]
   marketplaceListings ProductListing[]
@@ -673,16 +676,21 @@ model StockTransfer {
   dispatchedAt DateTime?
   completedAt  DateTime?
 
+  corporationId String
+  corporation   Corporation @relation(fields: [corporationId], references: [id], onDelete: Restrict)
+
   fromBranchId String
-  fromBranch   Branch @relation("TransferFromBranch", fields: [fromBranchId], references: [id], onDelete: Restrict)
+  fromBranch   Branch @relation("TransferFromBranch", fields: [fromBranchId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   toBranchId String
-  toBranch   Branch @relation("TransferToBranch", fields: [toBranchId], references: [id], onDelete: Restrict)
+  toBranch   Branch @relation("TransferToBranch", fields: [toBranchId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   items StockTransferItem[]
 
-  @@index([fromBranchId])
-  @@index([toBranchId])
+  @@unique([id, corporationId, fromBranchId, toBranchId])
+  @@index([corporationId])
+  @@index([fromBranchId, corporationId])
+  @@index([toBranchId, corporationId])
   @@index([status])
 }
 
@@ -690,24 +698,30 @@ model StockTransferItem {
   id       String @id @default(uuid())
   quantity Int
 
-  transferId String
-  transfer   StockTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  corporationId String
+  corporation   Corporation @relation(fields: [corporationId], references: [id], onDelete: Restrict)
+
+  transferId   String
+  fromBranchId String
+  toBranchId   String
+
+  transfer StockTransfer @relation(fields: [transferId, corporationId, fromBranchId, toBranchId], references: [id, corporationId, fromBranchId, toBranchId], onDelete: Cascade)
 
   medicineId String
-  medicine   Medicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  medicine   Medicine @relation(fields: [medicineId, corporationId], references: [id, corporationId], onDelete: Restrict)
 
   // Source branch batch
   sourceBatchId String         @map("batchId")
-  sourceBatch   InventoryBatch @relation("TransferSourceBatch", fields: [sourceBatchId], references: [id], onDelete: Restrict)
+  sourceBatch   InventoryBatch @relation("TransferSourceBatch", fields: [sourceBatchId, fromBranchId, medicineId, corporationId], references: [id, branchId, medicineId, corporationId], onDelete: Restrict)
 
   // Destination branch batch
   destinationBatchId String?
-  destinationBatch   InventoryBatch? @relation("TransferDestinationBatch", fields: [destinationBatchId], references: [id], onDelete: Restrict)
+  destinationBatch   InventoryBatch? @relation("TransferDestinationBatch", fields: [destinationBatchId, toBranchId, medicineId, corporationId], references: [id, branchId, medicineId, corporationId], onDelete: Restrict)
 
-  @@index([transferId])
-  @@index([medicineId])
-  @@index([sourceBatchId])
-  @@index([destinationBatchId])
+  @@index([transferId, corporationId])
+  @@index([medicineId, corporationId])
+  @@index([sourceBatchId, fromBranchId, medicineId, corporationId])
+  @@index([destinationBatchId, toBranchId, medicineId, corporationId])
 }
 
 model Customer {

@@ -1,4 +1,3 @@
-
 import prisma from "../config/prisma";
 import type { InventoryQueryInput } from "../schemas/inventory.schema";
 
@@ -16,6 +15,11 @@ async function getInventoryAccess(
     },
     include: {
       memberRoles: {
+        where: {
+          roleDefinition: {
+            organizationId: corporationId,
+          },
+        },
         select: {
           role: true,
           roleDefinition: {
@@ -66,10 +70,7 @@ async function getInventoryAccess(
     throw new Error("You are not assigned to a branch.");
   }
 
-  if (
-    requestedBranchId &&
-    requestedBranchId !== membership.branchId
-  ) {
+  if (requestedBranchId && requestedBranchId !== membership.branchId) {
     throw new Error("You cannot access another branch's inventory.");
   }
 
@@ -97,14 +98,11 @@ export const getAllInventory = async (
   corporationId: string,
   userId: string,
 ) => {
-  const access = await getInventoryAccess(
-    userId,
-    corporationId,
-    data.branchId,
-  );
+  const access = await getInventoryAccess(userId, corporationId, data.branchId);
 
   const inventory = await prisma.inventory.findMany({
     where: {
+      corporationId,
       ...(access.branchId ? { branchId: access.branchId } : {}),
       ...(data.medicineId ? { medicineId: data.medicineId } : {}),
       branch: { corporationId },
@@ -128,6 +126,7 @@ export const getAllInventory = async (
 
   const batches = await prisma.inventoryBatch.findMany({
     where: {
+      corporationId,
       branchId: { in: branchIds },
       medicineId: { in: medicineIds },
     },
@@ -154,6 +153,7 @@ export const getInventoryById = async (
   const inventory = await prisma.inventory.findFirst({
     where: {
       id,
+      corporationId,
       branch: { corporationId },
       medicine: { corporationId },
     },
@@ -179,6 +179,7 @@ export const getInventoryById = async (
 
   const batches = await prisma.inventoryBatch.findMany({
     where: {
+      corporationId,
       branchId: inventory.branchId,
       medicineId: inventory.medicineId,
     },
@@ -198,11 +199,7 @@ export const getLowStockInventory = async (
   corporationId: string,
   userId: string,
 ) => {
-  const access = await getInventoryAccess(
-    userId,
-    corporationId,
-    data.branchId,
-  );
+  const access = await getInventoryAccess(userId, corporationId, data.branchId);
 
   const inventory = await prisma.inventory.findMany({
     where: {
@@ -220,9 +217,7 @@ export const getLowStockInventory = async (
     },
   });
 
-  return inventory.filter(
-    (item) => item.stockQuantity <= item.minimumStock,
-  );
+  return inventory.filter((item) => item.stockQuantity <= item.minimumStock);
 };
 
 export const getInventoryByMedicine = async (
@@ -230,9 +225,5 @@ export const getInventoryByMedicine = async (
   corporationId: string,
   userId: string,
 ) => {
-  return getAllInventory(
-    { medicineId },
-    corporationId,
-    userId,
-  );
+  return getAllInventory({ medicineId }, corporationId, userId);
 };

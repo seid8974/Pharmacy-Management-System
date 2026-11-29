@@ -134,11 +134,40 @@ export const createSaleReturn = async (
           );
         }
 
-        returnItems.push({
-          branchId: sale.branchId,
-          corporationId: sale.corporationId,
-          medicineId: saleItem.medicineId,
+        // returnItems.push({
+        //   branchId: sale.branchId,
+        //   corporationId: sale.corporationId,
+        //   medicineId: saleItem.medicineId,
 
+        //   quantity: item.quantity,
+        //   unitPrice: saleItem.unitPrice,
+        //   totalAmount: decimal(0),
+        //   restock: item.restock,
+        //   notes: item.notes ?? null,
+
+        //   saleItem: {
+        //     connect: {
+        //       id_branchId_corporationId: {
+        //         id: saleItem.id,
+        //         branchId: sale.branchId,
+        //         corporationId: sale.corporationId,
+        //       },
+        //     },
+        //   },
+
+        //   batch: {
+        //     connect: {
+        //       id_branchId_medicineId_corporationId: {
+        //         id: saleItem.batchId,
+        //         branchId: sale.branchId,
+        //         medicineId: saleItem.medicineId,
+        //         corporationId: sale.corporationId,
+        //       },
+        //     },
+        //   },
+        // });
+
+        returnItems.push({
           quantity: item.quantity,
           unitPrice: saleItem.unitPrice,
           totalAmount: decimal(0),
@@ -150,7 +179,7 @@ export const createSaleReturn = async (
               id_branchId_corporationId: {
                 id: saleItem.id,
                 branchId: sale.branchId,
-                corporationId: sale.corporationId,
+                corporationId,
               },
             },
           },
@@ -161,7 +190,7 @@ export const createSaleReturn = async (
                 id: saleItem.batchId,
                 branchId: sale.branchId,
                 medicineId: saleItem.medicineId,
-                corporationId: sale.corporationId,
+                corporationId,
               },
             },
           },
@@ -555,7 +584,12 @@ export const completeSaleReturn = async (
 
         await tx.inventoryBatch.update({
           where: {
-            id: returnItem.batchId,
+            id_branchId_medicineId_corporationId: {
+              id: returnItem.batchId,
+              branchId: sale.branchId,
+              medicineId: returnItem.saleItem.medicineId,
+              corporationId,
+            },
           },
           data: {
             quantity: {

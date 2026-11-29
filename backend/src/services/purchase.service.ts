@@ -30,6 +30,11 @@ const getPurchaseAccess = async (
     },
     include: {
       memberRoles: {
+        where: {
+          roleDefinition: {
+            organizationId: corporationId,
+          },
+        },
         select: {
           role: true,
           roleDefinition: {
@@ -610,58 +615,63 @@ export const createPurchasePayment = async (
   corporationId: string,
   userId: string,
 ) => {
-  return prisma.$transaction(async (tx) => {
-    const access = await getPurchaseAccess(tx, corporationId, userId);
+  return prisma.$transaction(
+    async (tx) => {
+      const access = await getPurchaseAccess(tx, corporationId, userId);
 
-    const purchase = await tx.purchase.findFirst({
-      where: {
-        id: purchaseId,
-        corporationId,
-        ...(!access.isHQAdmin && {
-          branchId: access.branchId!,
-        }),
-      },
-    });
+      const purchase = await tx.purchase.findFirst({
+        where: {
+          id: purchaseId,
+          corporationId,
+          ...(!access.isHQAdmin && {
+            branchId: access.branchId!,
+          }),
+        },
+      });
 
-    if (!purchase) {
-      throw new Error("Purchase not found.");
-    }
+      if (!purchase) {
+        throw new Error("Purchase not found.");
+      }
 
-    if (purchase.status === "DRAFT" || purchase.status === "CANCELLED") {
-      throw new Error(
-        "Payments are allowed only for ordered or received purchases.",
-      );
-    }
+      if (purchase.status === "DRAFT" || purchase.status === "CANCELLED") {
+        throw new Error(
+          "Payments are allowed only for ordered or received purchases.",
+        );
+      }
 
-    const paymentTotal = await tx.purchasePayment.aggregate({
-      where: { purchaseId },
-      _sum: { amount: true },
-    });
+      const paymentTotal = await tx.purchasePayment.aggregate({
+        where: { purchaseId },
+        _sum: { amount: true },
+      });
 
-    const alreadyPaid = paymentTotal._sum.amount ?? new Prisma.Decimal(0);
+      const alreadyPaid = paymentTotal._sum.amount ?? new Prisma.Decimal(0);
 
-    const outstanding = purchase.totalAmount.sub(alreadyPaid);
-    const paymentAmount = new Prisma.Decimal(data.amount);
+      const outstanding = purchase.totalAmount.sub(alreadyPaid);
+      const paymentAmount = new Prisma.Decimal(data.amount);
 
-    if (paymentAmount.greaterThan(outstanding)) {
-      throw new Error(
-        `Payment exceeds the outstanding balance of ${outstanding.toFixed(2)}.`,
-      );
-    }
+      if (paymentAmount.greaterThan(outstanding)) {
+        throw new Error(
+          `Payment exceeds the outstanding balance of ${outstanding.toFixed(2)}.`,
+        );
+      }
 
-    const payment = await tx.purchasePayment.create({
-      data: {
-        purchaseId,
-        corporationId: purchase.corporationId,
-        amount: paymentAmount,
-        method: data.method,
-        ...(data.reference !== undefined && { reference: data.reference }),
-        ...(data.notes !== undefined && { notes: data.notes }),
-      },
-    });
+      const payment = await tx.purchasePayment.create({
+        data: {
+          purchaseId,
+          corporationId: purchase.corporationId,
+          amount: paymentAmount,
+          method: data.method,
+          ...(data.reference !== undefined && { reference: data.reference }),
+          ...(data.notes !== undefined && { notes: data.notes }),
+        },
+      });
 
-    return payment;
-  });
+      return payment;
+    },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    },
+  );
 };
 
 // ==========================================

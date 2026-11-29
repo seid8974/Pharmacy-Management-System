@@ -24,6 +24,11 @@ const isHQAdmin = async (req: Request): Promise<boolean> => {
     },
     include: {
       memberRoles: {
+        where: {
+          roleDefinition: {
+            organizationId,
+          },
+        },
         select: {
           role: true,
           roleDefinition: {

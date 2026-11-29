@@ -15,6 +15,11 @@ async function getMovementAccess(
     },
     include: {
       memberRoles: {
+        where: {
+          roleDefinition: {
+            organizationId: corporationId,
+          },
+        },
         select: {
           role: true,
           roleDefinition: {
@@ -124,6 +129,7 @@ export const getAllStockMovements = async (
   const access = await getMovementAccess(userId, corporationId, data.branchId);
 
   const where = {
+    corporationId,
     ...(access.branchId ? { branchId: access.branchId } : {}),
     ...(data.medicineId ? { medicineId: data.medicineId } : {}),
     ...(data.type ? { type: data.type } : {}),
@@ -186,6 +192,7 @@ export const getStockMovementById = async (
   const movement = await prisma.stockMovement.findFirst({
     where: {
       id,
+      corporationId,
       branch: { corporationId },
       medicine: { corporationId },
       OR: [{ batchId: null }, { batch: { is: { corporationId } } }],

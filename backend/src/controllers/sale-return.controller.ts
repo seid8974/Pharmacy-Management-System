@@ -10,6 +10,24 @@ import {
 import * as saleReturnService from "../services/sale-return.service";
 import { recordAudit } from "../lib/audit";
 
+const httpError = (message: string, statusCode: number) =>
+  Object.assign(new Error(message), { statusCode });
+
+const getErrorStatus = (error: unknown, fallback = 400): number => {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "statusCode" in error &&
+    typeof error.statusCode === "number" &&
+    error.statusCode >= 400 &&
+    error.statusCode <= 599
+  ) {
+    return error.statusCode;
+  }
+
+  return fallback;
+};
+
 const getParam = (value: string | string[] | undefined): string => {
   if (typeof value !== "string" || !value.trim()) {
     throw new Error("Invalid route parameter.");
@@ -28,6 +46,11 @@ const getBranchScope = async (req: Request) => {
     },
     include: {
       memberRoles: {
+        where: {
+          roleDefinition: {
+            organizationId: req.organizationId!,
+          },
+        },
         include: {
           roleDefinition: true,
         },
@@ -36,7 +59,7 @@ const getBranchScope = async (req: Request) => {
   });
 
   if (!member) {
-    throw new Error("Organization membership not found.");
+    throw httpError("Organization membership not found.", 403);
   }
 
   const roles = [
@@ -49,7 +72,7 @@ const getBranchScope = async (req: Request) => {
   }
 
   if (!req.memberBranchId) {
-    throw new Error("You are not assigned to an active branch.");
+    throw httpError("You are not assigned to an active branch.", 403);
   }
 
   return req.memberBranchId;
@@ -90,7 +113,7 @@ export const createSaleReturn = async (req: Request, res: Response) => {
       saleReturn,
     });
   } catch (error) {
-    return res.status(400).json({
+    return res.status(getErrorStatus(error)).json({
       message: getErrorMessage(error),
     });
   }
@@ -110,7 +133,7 @@ export const getSaleReturns = async (req: Request, res: Response) => {
       saleReturns,
     });
   } catch (error) {
-    return res.status(400).json({
+    return res.status(getErrorStatus(error)).json({
       message: getErrorMessage(error),
     });
   }
@@ -131,7 +154,7 @@ export const getSaleReturnById = async (req: Request, res: Response) => {
       saleReturn,
     });
   } catch (error) {
-    return res.status(404).json({
+    return res.status(getErrorStatus(error, 404)).json({
       message: getErrorMessage(error),
     });
   }
@@ -159,7 +182,7 @@ export const approveSaleReturn = async (req: Request, res: Response) => {
       saleReturn,
     });
   } catch (error) {
-    return res.status(400).json({
+    return res.status(getErrorStatus(error)).json({
       message: getErrorMessage(error),
     });
   }
@@ -197,7 +220,7 @@ export const rejectSaleReturn = async (req: Request, res: Response) => {
       saleReturn,
     });
   } catch (error) {
-    return res.status(400).json({
+    return res.status(getErrorStatus(error)).json({
       message: getErrorMessage(error),
     });
   }
@@ -235,7 +258,7 @@ export const completeSaleReturn = async (req: Request, res: Response) => {
       saleReturn,
     });
   } catch (error) {
-    return res.status(400).json({
+    return res.status(getErrorStatus(error)).json({
       message: getErrorMessage(error),
     });
   }

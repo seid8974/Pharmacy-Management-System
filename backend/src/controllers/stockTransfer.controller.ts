@@ -1,3 +1,4 @@
+
 import type { Request, Response, NextFunction } from "express";
 
 import {
@@ -20,7 +21,7 @@ const getUserInfo = (req: Request) => {
 
   return {
     userId: user.id,
-    corporationId: req.organizationId!,
+    corporationId: req.organizationId,
   };
 };
 
@@ -47,7 +48,7 @@ export const createStockTransfer = async (
       description: `Created stock transfer: ${transfer.id}`,
     });
 
-    res.status(201).json({
+    return res.status(201).json({
       message: "Stock transfer request created successfully.",
       transfer,
     });
@@ -72,7 +73,7 @@ export const getAllStockTransfers = async (
       userId,
     );
 
-    res.status(200).json(result);
+    return res.status(200).json(result);
   } catch (error) {
     next(error);
   }
@@ -100,7 +101,7 @@ export const getStockTransferById = async (
       });
     }
 
-    res.status(200).json({ transfer });
+    return res.status(200).json({ transfer });
   } catch (error) {
     next(error);
   }
@@ -122,6 +123,12 @@ export const approveStockTransfer = async (
       userId,
     );
 
+    if (!transfer) {
+      return res.status(404).json({
+        message: "Stock transfer not found after approval.",
+      });
+    }
+
     await recordAudit(req, {
       action: "APPROVE",
       entity: "STOCK_TRANSFER",
@@ -129,7 +136,7 @@ export const approveStockTransfer = async (
       description: `Approved stock transfer: ${transfer.id}`,
     });
 
-    res.status(200).json({
+    return res.status(200).json({
       message: "Stock transfer approved successfully.",
       transfer,
     });
@@ -161,7 +168,7 @@ export const dispatchStockTransfer = async (
       description: `Dispatched stock transfer: ${transfer.id}`,
     });
 
-    res.status(200).json({
+    return res.status(200).json({
       message: "Stock transfer dispatched successfully.",
       transfer,
     });
@@ -193,7 +200,7 @@ export const receiveStockTransfer = async (
       description: `Received stock transfer: ${transfer.id}`,
     });
 
-    res.status(200).json({
+    return res.status(200).json({
       message: "Stock transfer received successfully.",
       transfer,
     });
@@ -220,6 +227,12 @@ export const rejectStockTransfer = async (
       userId,
     );
 
+    if (!transfer) {
+      return res.status(404).json({
+        message: "Stock transfer not found after rejection.",
+      });
+    }
+
     await recordAudit(req, {
       action: "REJECT",
       entity: "STOCK_TRANSFER",
@@ -227,7 +240,7 @@ export const rejectStockTransfer = async (
       description: `Rejected stock transfer: ${transfer.id}`,
     });
 
-    res.status(200).json({
+    return res.status(200).json({
       message: "Stock transfer rejected successfully.",
       transfer,
     });
@@ -252,6 +265,12 @@ export const cancelStockTransfer = async (
       userId,
     );
 
+    if (!transfer) {
+      return res.status(404).json({
+        message: "Stock transfer not found after cancellation.",
+      });
+    }
+
     await recordAudit(req, {
       action: "CANCEL",
       entity: "STOCK_TRANSFER",
@@ -259,7 +278,7 @@ export const cancelStockTransfer = async (
       description: `Cancelled stock transfer: ${transfer.id}`,
     });
 
-    res.status(200).json({
+    return res.status(200).json({
       message: "Stock transfer cancelled successfully.",
       transfer,
     });

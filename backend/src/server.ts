@@ -4,6 +4,7 @@ import cors from "cors";
 import { toNodeHandler } from "better-auth/node";
 import { auth } from "./lib/auth";
 
+import { errorHandler } from "./middlewares/error.middleware";
 import { authenticate } from "./middlewares/auth.middleware";
 import { requireRoles } from "./middlewares/role.middleware";
 import { requirePermissions } from "./middlewares/permission.middleware";
@@ -80,18 +81,6 @@ app.get("/", (req, res) => {
   });
 });
 
-app.get("/api/protected", authenticate, (req, res) => {
-  res.json({
-    message: "Authenticated successfully!",
-    user: {
-      id: req.authSession?.user.id,
-      email: req.authSession?.user.email,
-      corporationId: req.authSession?.user.corporationId,
-      branchId: req.authSession?.user.branchId,
-      status: req.authSession?.user.status,
-    },
-  });
-});
 
 // Authentication test
 app.get("/api/protected", authenticate, (req, res) => {
@@ -124,6 +113,17 @@ app.get(
     });
   },
 );
+
+// Handle unknown routes
+app.use((req, res) => {
+  res.status(404).json({
+    success: false,
+    message: `Route not found: ${req.method} ${req.originalUrl}`,
+  });
+});
+
+// Centralized error handler (must be last)
+app.use(errorHandler);
 
 // Start the server
 app.listen(PORT, () => {

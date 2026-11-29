@@ -196,6 +196,7 @@ export const createSale = async (
         // FEFO: earliest expiry first.
         const batches = await tx.inventoryBatch.findMany({
           where: {
+            corporationId,
             branchId,
             medicineId: medicine.id,
             quantity: { gt: 0 },
@@ -437,6 +438,7 @@ export const createSale = async (
           const updatedBatch = await tx.inventoryBatch.updateMany({
             where: {
               id: allocation.id,
+              corporationId,
               branchId,
               quantity: { gte: allocation.quantity },
               expiryDate: { gt: new Date() },

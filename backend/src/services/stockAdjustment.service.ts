@@ -25,6 +25,11 @@ async function getAdjustmentAccess(
     },
     include: {
       memberRoles: {
+        where: {
+          roleDefinition: {
+            organizationId: corporationId,
+          },
+        },
         select: {
           role: true,
           roleDefinition: {
@@ -262,6 +267,7 @@ export const getAllStockAdjustments = async (
   );
 
   const where = {
+    corporationId,
     branch: { corporationId },
     ...(access.branchId ? { branchId: access.branchId } : {}),
   };
@@ -306,6 +312,7 @@ export const getStockAdjustmentById = async (
   const adjustment = await prisma.stockAdjustment.findFirst({
     where: {
       id,
+      corporationId,
       branch: { corporationId },
     },
     include: {
