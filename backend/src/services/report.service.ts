@@ -714,7 +714,10 @@ export const getBestSellingMedicines = async (
             quantity: true,
             saleItem: {
               select: {
+                id: true,
                 medicineId: true,
+                quantity: true,
+                totalPrice: true,
               },
             },
           },
@@ -730,6 +733,15 @@ export const getBestSellingMedicines = async (
     itemCount: number;
   };
   const grouped = new Map<string, BestSellingMedicine>();
+  const returnedQuantitiesBySaleItem = new Map<
+    string,
+    {
+      medicineId: string;
+      quantity: number;
+      saleItemQuantity: number;
+      totalPrice: number;
+    }
+  >();
 
   for (const item of items) {
     const medicineId = item.medicineId;
@@ -751,19 +763,47 @@ export const getBestSellingMedicines = async (
     current.itemCount += 1;
   }
 
-  // Subtract returned quantities from net units sold.
+  // Subtract completed returns from net units sold and sales amount.
   for (const saleReturn of returns) {
     for (const item of saleReturn.items) {
-      const medicineId = item.saleItem.medicineId;
-      const current = grouped.get(medicineId);
+      const saleItem = item.saleItem;
+      const returned = returnedQuantitiesBySaleItem.get(saleItem.id);
 
-      if (current) {
-        current.quantitySold = Math.max(
-          0,
-          current.quantitySold - Number(item.quantity),
-        );
+      if (returned) {
+        returned.quantity += Number(item.quantity);
+      } else {
+        returnedQuantitiesBySaleItem.set(saleItem.id, {
+          medicineId: saleItem.medicineId,
+          quantity: Number(item.quantity),
+          saleItemQuantity: saleItem.quantity,
+          totalPrice: Number(saleItem.totalPrice),
+        });
       }
     }
+  }
+
+  for (const returned of returnedQuantitiesBySaleItem.values()) {
+    const current = grouped.get(returned.medicineId);
+    if (!current) continue;
+
+    current.quantitySold = Math.max(
+      0,
+      current.quantitySold - returned.quantity,
+    );
+
+    const returnedAmount =
+      returned.quantity >= returned.saleItemQuantity
+        ? returned.totalPrice
+        : Math.round(
+            (returned.totalPrice * returned.quantity) /
+              returned.saleItemQuantity *
+              100,
+          ) / 100;
+
+    current.salesAmount = Math.max(
+      0,
+      current.salesAmount - returnedAmount,
+    );
   }
 
   const result = Array.from(grouped.values()).sort(

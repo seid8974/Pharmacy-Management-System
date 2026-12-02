@@ -63,7 +63,14 @@ export const getCorporationById = async (id: string, corporationId: string) => {
     where: { id: corporationId },
     include: {
       branches: true,
-      users: true,
+      users: {
+        select: {
+          id: true,
+          name: true,
+          branchId: true,
+          status: true,
+        },
+      },
     },
   });
 };
