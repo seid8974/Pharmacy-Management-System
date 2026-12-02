@@ -1,23 +1,46 @@
 import { Router } from "express";
 import { authenticate } from "../middlewares/auth.middleware";
 import { requirePermissions } from "../middlewares/permission.middleware";
+import { requireRoles } from "../middlewares/role.middleware";
 import * as controller from "../controllers/sale-return.controller";
 
 const router = Router();
 
 router.use(authenticate);
-router.use(requirePermissions("MANAGE_SALES"));
 
-router.post("/sales/:saleId", controller.createSaleReturn);
+router.post(
+  "/sales/:saleId",
+  requirePermissions("MANAGE_SALES"),
+  controller.createSaleReturn,
+);
 
-router.get("/", controller.getSaleReturns);
+router.get("/", requirePermissions("VIEW_SALES"), controller.getSaleReturns);
 
-router.get("/:id", controller.getSaleReturnById);
+router.get(
+  "/:id",
+  requirePermissions("VIEW_SALES"),
+  controller.getSaleReturnById,
+);
 
-router.patch("/:id/approve", controller.approveSaleReturn);
+router.patch(
+  "/:id/approve",
+  requireRoles("HQ_ADMIN", "BRANCH_MANAGER"),
+  requirePermissions("MANAGE_SALES"),
+  controller.approveSaleReturn,
+);
 
-router.patch("/:id/reject", controller.rejectSaleReturn);
+router.patch(
+  "/:id/reject",
+  requireRoles("HQ_ADMIN", "BRANCH_MANAGER"),
+  requirePermissions("MANAGE_SALES"),
+  controller.rejectSaleReturn,
+);
 
-router.post("/:id/complete", controller.completeSaleReturn);
+router.post(
+  "/:id/complete",
+  requireRoles("HQ_ADMIN", "BRANCH_MANAGER"),
+  requirePermissions("MANAGE_SALES"),
+  controller.completeSaleReturn,
+);
 
 export default router;

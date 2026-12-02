@@ -1,24 +1,13 @@
-import type { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 import * as roleService from "../services/role.service";
 import { createRoleSchema, updateRoleSchema } from "../schemas/role.schema";
-import { recordAudit } from "../lib/audit";
+import { createAuditEvent } from "../lib/audit";
 
-const getStatusCode = (message: string) => {
-  if (message === "Role not found") return 404;
-
-  if (
-    message.includes("already exists") ||
-    message.includes("Invalid permissions") ||
-    message.includes("System role") ||
-    message.includes("Cannot delete")
-  ) {
-    return 400;
-  }
-
-  return 500;
-};
-
-export const getAllRoles = async (req: Request, res: Response) => {
+export const getAllRoles = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     if (!req.organizationId) {
       return res.status(403).json({ message: "No active organization found" });
@@ -30,14 +19,16 @@ export const getAllRoles = async (req: Request, res: Response) => {
       message: "Organization roles retrieved successfully",
       data: roles,
     });
-  } catch (error: any) {
-    return res.status(500).json({
-      message: error.message || "Failed to retrieve roles",
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
-export const getRoleById = async (req: Request, res: Response) => {
+export const getRoleById = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     if (!req.organizationId) {
       return res.status(403).json({ message: "No active organization found" });
@@ -52,14 +43,16 @@ export const getRoleById = async (req: Request, res: Response) => {
       message: "Role retrieved successfully",
       data: role,
     });
-  } catch (error: any) {
-    return res.status(getStatusCode(error.message)).json({
-      message: error.message || "Failed to retrieve role",
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
-export const getAllPermissions = async (_req: Request, res: Response) => {
+export const getAllPermissions = async (
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const permissions = await roleService.getAllPermissions();
 
@@ -67,17 +60,24 @@ export const getAllPermissions = async (_req: Request, res: Response) => {
       message: "Permissions retrieved successfully",
       data: permissions,
     });
-  } catch (error: any) {
-    return res.status(500).json({
-      message: error.message || "Failed to retrieve permissions",
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
-export const createRole = async (req: Request, res: Response) => {
+export const createRole = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     if (!req.organizationId) {
       return res.status(403).json({ message: "No active organization found" });
+    }
+    const actorUserId = req.authSession?.user.id;
+
+    if (!actorUserId) {
+      return res.status(401).json({ message: "Authentication is required" });
     }
 
     const validation = createRoleSchema.safeParse(req.body);
@@ -94,34 +94,45 @@ export const createRole = async (req: Request, res: Response) => {
     //   validation.data,
     // );
 
-    const role = await roleService.createRole(req.organizationId, {
-      name: validation.data.name,
-      description: validation.data.description ?? null,
-      permissions: validation.data.permissions,
-    });
-
-    await recordAudit(req, {
+    const auditEvent = createAuditEvent(req, {
       action: "CREATE",
       entity: "ROLE",
-      entityId: role.id,
-      description: `Created role: ${role.name}`,
+      description: "Created an organization role",
     });
+
+    const role = await roleService.createRole(
+      req.organizationId,
+      actorUserId,
+      {
+        name: validation.data.name,
+        description: validation.data.description ?? null,
+        permissions: validation.data.permissions,
+      },
+      auditEvent,
+    );
 
     return res.status(201).json({
       message: "Role created successfully",
       data: role,
     });
-  } catch (error: any) {
-    return res.status(getStatusCode(error.message)).json({
-      message: error.message || "Failed to create role",
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
-export const updateRole = async (req: Request, res: Response) => {
+export const updateRole = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     if (!req.organizationId) {
       return res.status(403).json({ message: "No active organization found" });
+    }
+    const actorUserId = req.authSession?.user.id;
+
+    if (!actorUserId) {
+      return res.status(401).json({ message: "Authentication is required" });
     }
 
     const validation = updateRoleSchema.safeParse(req.body);
@@ -133,9 +144,17 @@ export const updateRole = async (req: Request, res: Response) => {
       });
     }
 
+    const auditEvent = createAuditEvent(req, {
+      action: "UPDATE",
+      entity: "ROLE",
+      entityId: req.params.id as string,
+      description: "Updated an organization role",
+    });
+
     const role = await roleService.updateRole(
       req.organizationId,
       req.params.id as string,
+      actorUserId,
       {
         ...(validation.data.name !== undefined
           ? { name: validation.data.name }
@@ -147,51 +166,52 @@ export const updateRole = async (req: Request, res: Response) => {
           ? { permissions: validation.data.permissions }
           : {}),
       },
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "UPDATE",
-      entity: "ROLE",
-      entityId: role.id,
-      description: `Updated role: ${role.name}`,
-    });
 
     return res.status(200).json({
       message: "Role updated successfully",
       data: role,
     });
-  } catch (error: any) {
-    return res.status(getStatusCode(error.message)).json({
-      message: error.message || "Failed to update role",
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
-export const deleteRole = async (req: Request, res: Response) => {
+export const deleteRole = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     if (!req.organizationId) {
       return res.status(403).json({ message: "No active organization found" });
     }
+    const actorUserId = req.authSession?.user.id;
 
-    const result = await roleService.deleteRole(
-      req.organizationId,
-      req.params.id as string,
-    );
+    if (!actorUserId) {
+      return res.status(401).json({ message: "Authentication is required" });
+    }
 
-    await recordAudit(req, {
+    const auditEvent = createAuditEvent(req, {
       action: "DELETE",
       entity: "ROLE",
       entityId: req.params.id as string,
       description: "Deleted an organization role",
     });
 
+    const result = await roleService.deleteRole(
+      req.organizationId,
+      req.params.id as string,
+      actorUserId,
+      auditEvent,
+    );
+
     return res.status(200).json({
       message: "Role deleted successfully",
       data: result,
     });
-  } catch (error: any) {
-    return res.status(getStatusCode(error.message)).json({
-      message: error.message || "Failed to delete role",
-    });
+  } catch (error) {
+    return next(error);
   }
 };

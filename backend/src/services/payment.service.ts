@@ -1,6 +1,10 @@
 import { Prisma } from "@prisma/client";
 import prisma from "../config/prisma";
 import type { CreatePaymentInput } from "../schemas/payment.schema";
+import {
+  enqueueAuditOutbox,
+  type AuditOutboxEvent,
+} from "./audit-outbox.service";
 
 const validateCashSession = async (
   tx: Prisma.TransactionClient,
@@ -46,7 +50,8 @@ export const addPayment = async (
   saleId: string,
   corporationId: string,
   data: CreatePaymentInput,
-  branchId?: string,
+  branchId: string | undefined,
+  auditEvent: AuditOutboxEvent,
 ) => {
   return prisma.$transaction(
     async (tx) => {
@@ -118,17 +123,37 @@ export const addPayment = async (
         ? "PAID"
         : "PARTIALLY_PAID";
 
-      await tx.sale.update({
-        where: { id: saleId },
+      const saleUpdate = await tx.sale.updateMany({
+        where: {
+          id: saleId,
+          corporationId,
+          branchId: sale.branchId,
+        },
         data: { paymentStatus },
       });
 
+      if (saleUpdate.count !== 1) {
+        throw new Error("Sale not found.");
+      }
+
       if (paymentStatus === "PAID") {
-        await tx.invoice.update({
-          where: { saleId },
+        const invoiceUpdate = await tx.invoice.updateMany({
+          where: {
+            saleId,
+            sale: {
+              corporationId,
+              branchId: sale.branchId,
+            },
+          },
           data: { status: "PAID" },
         });
+
+        if (invoiceUpdate.count !== 1) {
+          throw new Error("Invoice not found for this sale.");
+        }
       }
+
+      await enqueueAuditOutbox(auditEvent, tx, payment.id, sale.branchId);
 
       return payment;
     },
@@ -154,7 +179,11 @@ export const getSalePayments = async (
   if (!sale) throw new Error("Sale not found.");
 
   return prisma.salePayment.findMany({
-    where: { saleId },
+    where: {
+      saleId,
+      corporationId,
+      branchId: sale.branchId,
+    },
     orderBy: { paidAt: "desc" },
     include: {
       cashSession: {

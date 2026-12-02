@@ -3,40 +3,51 @@ import {
   CreateSupplierInput,
   UpdateSupplierInput,
 } from "../schemas/supplier.schema";
+import {
+  enqueueAuditOutbox,
+  type AuditOutboxEvent,
+} from "./audit-outbox.service";
 
 // CREATE SUPPLIER
 export const createSupplier = async (
   data: CreateSupplierInput,
   corporationId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  return await prisma.supplier.create({
-    data: {
-      name: data.name,
-      corporationId,
+  return prisma.$transaction(async (tx) => {
+    const supplier = await tx.supplier.create({
+      data: {
+        name: data.name,
+        corporationId,
 
-      ...(data.contactPerson !== undefined && {
-        contactPerson: data.contactPerson,
-      }),
-      ...(data.email !== undefined && { email: data.email }),
-      ...(data.phone !== undefined && { phone: data.phone }),
-      ...(data.address !== undefined && { address: data.address }),
-      ...(data.taxNumber !== undefined && { taxNumber: data.taxNumber }),
-      ...(data.licenseNumber !== undefined && {
-        licenseNumber: data.licenseNumber,
-      }),
-      ...(data.paymentTerms !== undefined && {
-        paymentTerms: data.paymentTerms,
-      }),
-      ...(data.notes !== undefined && { notes: data.notes }),
-      ...(data.isActive !== undefined && { isActive: data.isActive }),
-    },
-    include: {
-      _count: {
-        select: {
-          purchases: true,
+        ...(data.contactPerson !== undefined && {
+          contactPerson: data.contactPerson,
+        }),
+        ...(data.email !== undefined && { email: data.email }),
+        ...(data.phone !== undefined && { phone: data.phone }),
+        ...(data.address !== undefined && { address: data.address }),
+        ...(data.taxNumber !== undefined && { taxNumber: data.taxNumber }),
+        ...(data.licenseNumber !== undefined && {
+          licenseNumber: data.licenseNumber,
+        }),
+        ...(data.paymentTerms !== undefined && {
+          paymentTerms: data.paymentTerms,
+        }),
+        ...(data.notes !== undefined && { notes: data.notes }),
+        ...(data.isActive !== undefined && { isActive: data.isActive }),
+      },
+      include: {
+        _count: {
+          select: {
+            purchases: true,
+          },
         },
       },
-    },
+    });
+
+    await enqueueAuditOutbox(auditEvent, tx, supplier.id);
+
+    return supplier;
   });
 };
 
@@ -81,70 +92,92 @@ export const updateSupplier = async (
   id: string,
   data: UpdateSupplierInput,
   corporationId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  const existingSupplier = await prisma.supplier.findFirst({
-    where: {
-      id,
-      corporationId,
-    },
-  });
+  return prisma.$transaction(async (tx) => {
+    const existingSupplier = await tx.supplier.findFirst({
+      where: {
+        id,
+        corporationId,
+      },
+    });
 
-  if (!existingSupplier) {
-    return null;
-  }
+    if (!existingSupplier) {
+      return null;
+    }
 
-  return await prisma.supplier.update({
-    where: {
-      id,
-      corporationId,
-    },
-    data: {
-      ...(data.name !== undefined && { name: data.name }),
-      ...(data.contactPerson !== undefined && {
-        contactPerson: data.contactPerson,
-      }),
-      ...(data.email !== undefined && { email: data.email }),
-      ...(data.phone !== undefined && { phone: data.phone }),
-      ...(data.address !== undefined && { address: data.address }),
-      ...(data.taxNumber !== undefined && { taxNumber: data.taxNumber }),
-      ...(data.licenseNumber !== undefined && {
-        licenseNumber: data.licenseNumber,
-      }),
-      ...(data.paymentTerms !== undefined && {
-        paymentTerms: data.paymentTerms,
-      }),
-      ...(data.notes !== undefined && { notes: data.notes }),
-      ...(data.isActive !== undefined && { isActive: data.isActive }),
-    },
-    include: {
-      _count: {
-        select: {
-          purchases: true,
+    const updatedSupplier = await tx.supplier.update({
+      where: {
+        id_corporationId: {
+          id,
+          corporationId,
         },
       },
-    },
+      data: {
+        ...(data.name !== undefined && { name: data.name }),
+        ...(data.contactPerson !== undefined && {
+          contactPerson: data.contactPerson,
+        }),
+        ...(data.email !== undefined && { email: data.email }),
+        ...(data.phone !== undefined && { phone: data.phone }),
+        ...(data.address !== undefined && { address: data.address }),
+        ...(data.taxNumber !== undefined && { taxNumber: data.taxNumber }),
+        ...(data.licenseNumber !== undefined && {
+          licenseNumber: data.licenseNumber,
+        }),
+        ...(data.paymentTerms !== undefined && {
+          paymentTerms: data.paymentTerms,
+        }),
+        ...(data.notes !== undefined && { notes: data.notes }),
+        ...(data.isActive !== undefined && { isActive: data.isActive }),
+      },
+      include: {
+        _count: {
+          select: {
+            purchases: true,
+          },
+        },
+      },
+    });
+
+    await enqueueAuditOutbox(auditEvent, tx, updatedSupplier.id);
+
+    return updatedSupplier;
   });
 };
 
 //  update supplier(sofft delete)
-export const deleteSupplier = async (id: string, corporationId: string) => {
-  const existingSupplier = await prisma.supplier.findFirst({
-    where: {
-      id,
-      corporationId,
-    },
-  });
+export const deleteSupplier = async (
+  id: string,
+  corporationId: string,
+  auditEvent: AuditOutboxEvent,
+) => {
+  return prisma.$transaction(async (tx) => {
+    const existingSupplier = await tx.supplier.findFirst({
+      where: {
+        id,
+        corporationId,
+      },
+    });
 
-  if (!existingSupplier) {
-    return null;
-  }
+    if (!existingSupplier) {
+      return null;
+    }
 
-  return await prisma.supplier.update({
-    where: {
-      id,
-    },
-    data: {
-      isActive: false,
-    },
+    const deactivatedSupplier = await tx.supplier.update({
+      where: {
+        id_corporationId: {
+          id,
+          corporationId,
+        },
+      },
+      data: {
+        isActive: false,
+      },
+    });
+
+    await enqueueAuditOutbox(auditEvent, tx, deactivatedSupplier.id);
+
+    return deactivatedSupplier;
   });
 };

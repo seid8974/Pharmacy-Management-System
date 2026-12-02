@@ -18,7 +18,7 @@ import {
   cancelPurchase as cancelPurchaseService,
 } from "../services/purchase.service";
 
-import { recordAudit } from "../lib/audit";
+import { createAuditEvent } from "../lib/audit";
 
 // Get authenticated user's identity
 const getUserInfo = (req: Request) => {
@@ -44,14 +44,18 @@ export const createPurchase = async (
     const data = createPurchaseSchema.parse(req.body);
     const { userId, corporationId } = getUserInfo(req);
 
-    const purchase = await createPurchaseService(data, corporationId, userId);
-
-    await recordAudit(req, {
+    const auditEvent = createAuditEvent(req, {
       action: "CREATE",
       entity: "PURCHASE",
-      entityId: purchase.id,
-      description: `Created purchase: ${purchase.id}`,
+      branchId: data.branchId,
+      description: "Created a purchase",
     });
+    const purchase = await createPurchaseService(
+      data,
+      corporationId,
+      userId,
+      auditEvent,
+    );
 
     return res.status(201).json({
       message: "Purchase created successfully.",
@@ -114,19 +118,20 @@ export const updatePurchase = async (
     const data = updatePurchaseSchema.parse(req.body);
     const { userId, corporationId } = getUserInfo(req);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "UPDATE",
+      entity: "PURCHASE",
+      entityId: req.params.id as string,
+      description: "Updated a purchase",
+    });
+
     const purchase = await updatePurchaseService(
       req.params.id as string,
       data,
       corporationId,
       userId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "UPDATE",
-      entity: "PURCHASE",
-      entityId: purchase.id,
-      description: `Updated purchase: ${purchase.id}`,
-    });
 
     return res.status(200).json({
       message: "Purchase updated successfully.",
@@ -146,18 +151,19 @@ export const orderPurchase = async (
   try {
     const { userId, corporationId } = getUserInfo(req);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "ORDER",
+      entity: "PURCHASE",
+      entityId: req.params.id as string,
+      description: "Ordered a purchase",
+    });
+
     const purchase = await orderPurchaseService(
       req.params.id as string,
       corporationId,
       userId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "ORDER",
-      entity: "PURCHASE",
-      entityId: purchase.id,
-      description: `Ordered purchase: ${purchase.id}`,
-    });
 
     return res.status(200).json({
       message: "Purchase ordered successfully.",
@@ -178,19 +184,20 @@ export const receivePurchase = async (
     const data = receivePurchaseSchema.parse(req.body);
     const { userId, corporationId } = getUserInfo(req);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "RECEIVE",
+      entity: "PURCHASE",
+      entityId: req.params.id as string,
+      description: "Received medicines for a purchase",
+    });
+
     const purchase = await receivePurchaseService(
       req.params.id as string,
       data,
       corporationId,
       userId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "RECEIVE",
-      entity: "PURCHASE",
-      entityId: purchase.id,
-      description: `Received medicines for purchase: ${purchase.id}`,
-    });
 
     return res.status(200).json({
       message: "Medicines received successfully.",
@@ -211,19 +218,22 @@ export const createPurchasePayment = async (
     const data = createPurchasePaymentSchema.parse(req.body);
     const { userId, corporationId } = getUserInfo(req);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "PAYMENT",
+      entity: "PURCHASE_PAYMENT",
+      description: "Recorded a supplier payment",
+      metadata: {
+        purchaseId: req.params.id as string,
+      },
+    });
+
     const payment = await createPurchasePaymentService(
       req.params.id as string,
       data,
       corporationId,
       userId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "PAYMENT",
-      entity: "PURCHASE_PAYMENT",
-      entityId: payment.id,
-      description: `Recorded supplier payment for purchase ${req.params.id}`,
-    });
 
     return res.status(201).json({
       message: "Supplier payment recorded successfully.",
@@ -243,18 +253,19 @@ export const cancelPurchase = async (
   try {
     const { userId, corporationId } = getUserInfo(req);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "CANCEL",
+      entity: "PURCHASE",
+      entityId: req.params.id as string,
+      description: "Cancelled a purchase",
+    });
+
     const purchase = await cancelPurchaseService(
       req.params.id as string,
       corporationId,
       userId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "CANCEL",
-      entity: "PURCHASE",
-      entityId: purchase.id,
-      description: `Cancelled purchase: ${purchase.id}`,
-    });
 
     return res.status(200).json({
       message: "Purchase cancelled successfully.",

@@ -8,7 +8,7 @@ import * as inventoryController from "../controllers/inventory.controller";
 const router = Router();
 
 router.use(authenticate);
-router.use(requirePermissions("MANAGE_INVENTORY"));
+router.use(requirePermissions("VIEW_INVENTORY"));
 
 // List inventory
 router.get("/", inventoryController.getAllInventory);

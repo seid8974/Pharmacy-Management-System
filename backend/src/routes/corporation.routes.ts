@@ -35,4 +35,10 @@ router.put(
   corporationController.updateCorporation
 );
 
+router.patch(
+  "/:id/deactivate",
+  requirePermissions("MANAGE_CORPORATION"),
+  corporationController.deactivateCorporation
+);
+
 export default router;

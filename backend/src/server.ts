@@ -3,6 +3,11 @@ import express from "express";
 import cors from "cors";
 import { toNodeHandler } from "better-auth/node";
 import { auth } from "./lib/auth";
+import prisma from "./config/prisma";
+import {
+  startAuditOutboxWorker,
+  stopAuditOutboxWorker,
+} from "./services/audit-outbox.worker";
 
 import { errorHandler } from "./middlewares/error.middleware";
 import { authenticate } from "./middlewares/auth.middleware";
@@ -125,7 +130,32 @@ app.use((req, res) => {
 // Centralized error handler (must be last)
 app.use(errorHandler);
 
-// Start the server
-app.listen(PORT, () => {
+// Start the HTTP server and one non-overlapping outbox worker per process.
+const server = app.listen(PORT, () => {
   console.log(`Server is running on port ${PORT}`);
+  startAuditOutboxWorker();
 });
+
+let shuttingDown = false;
+const shutdown = () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  server.close((error) => {
+    void (async () => {
+      await stopAuditOutboxWorker();
+      await prisma.$disconnect();
+
+      if (error) {
+        console.error("HTTP server shutdown failed.");
+        process.exitCode = 1;
+      }
+    })().catch(() => {
+      console.error("Application shutdown failed.");
+      process.exitCode = 1;
+    });
+  });
+};
+
+process.once("SIGINT", shutdown);
+process.once("SIGTERM", shutdown);

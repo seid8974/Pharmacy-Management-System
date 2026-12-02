@@ -203,6 +203,7 @@ export const getLowStockInventory = async (
 
   const inventory = await prisma.inventory.findMany({
     where: {
+      corporationId,
       ...(access.branchId ? { branchId: access.branchId } : {}),
       ...(data.medicineId ? { medicineId: data.medicineId } : {}),
       branch: { corporationId },

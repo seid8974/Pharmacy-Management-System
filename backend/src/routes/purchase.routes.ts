@@ -19,14 +19,14 @@ router.post(
 // Get all purchases
 router.get(
   "/",
-  requirePermissions("MANAGE_PURCHASES"),
+  requirePermissions("VIEW_PURCHASES"),
   purchaseController.getAllPurchases,
 );
 
 // Get purchase by ID
 router.get(
   "/:id",
-  requirePermissions("MANAGE_PURCHASES"),
+  requirePermissions("VIEW_PURCHASES"),
   purchaseController.getPurchaseById,
 );
 

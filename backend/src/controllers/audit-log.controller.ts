@@ -1,4 +1,4 @@
-import { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 import prisma from "../config/prisma";
 import * as auditLogService from "../services/audit-log.service";
 
@@ -49,6 +49,9 @@ const getAuditAccess = async (req: Request) => {
     },
     include: {
       memberRoles: {
+        where: {
+          roleDefinition: { organizationId: req.organizationId! },
+        },
         include: {
           roleDefinition: true,
         },
@@ -104,7 +107,11 @@ const parseDate = (value: unknown): Date | undefined | null => {
 /**
  * GET /api/audit-logs
  */
-export const getAuditLogs = async (req: Request, res: Response) => {
+export const getAuditLogs = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const { userIds } = await getAuditAccess(req);
 
@@ -170,19 +177,18 @@ export const getAuditLogs = async (req: Request, res: Response) => {
       ...result,
     });
   } catch (error) {
-    return res.status(400).json({
-      message:
-        error instanceof Error
-          ? error.message
-          : "Failed to retrieve audit logs.",
-    });
+    return next(error);
   }
 };
 
 /**
  * GET /api/audit-logs/:id
  */
-export const getAuditLogById = async (req: Request, res: Response) => {
+export const getAuditLogById = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const { userIds } = await getAuditAccess(req);
 
@@ -203,11 +209,6 @@ export const getAuditLogById = async (req: Request, res: Response) => {
       auditLog,
     });
   } catch (error) {
-    return res.status(400).json({
-      message:
-        error instanceof Error
-          ? error.message
-          : "Failed to retrieve audit log.",
-    });
+    return next(error);
   }
 };

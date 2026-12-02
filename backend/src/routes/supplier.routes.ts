@@ -18,14 +18,14 @@ router.post(
 // Get all suppliers
 router.get(
   "/",
-  requirePermissions("MANAGE_PURCHASES"),
+  requirePermissions("VIEW_PURCHASES"),
   supplierController.getAllSuppliers
 );
 
 // Get supplier by ID
 router.get(
   "/:id",
-  requirePermissions("MANAGE_PURCHASES"),
+  requirePermissions("VIEW_PURCHASES"),
   supplierController.getSupplierById
 );
 

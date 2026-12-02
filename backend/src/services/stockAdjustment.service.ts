@@ -5,6 +5,10 @@ import type {
   CreateStockAdjustmentInput,
   StockAdjustmentQueryInput,
 } from "../schemas/stockAdjustment.schema";
+import {
+  enqueueAuditOutbox,
+  type AuditOutboxEvent,
+} from "./audit-outbox.service";
 
 /**
  * Resolve the user's branch access from Better Auth membership.
@@ -107,6 +111,7 @@ export const createStockAdjustment = async (
   data: CreateStockAdjustmentInput,
   corporationId: string,
   userId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
   await getAdjustmentAccess(userId, corporationId, data.branchId);
 
@@ -250,6 +255,8 @@ export const createStockAdjustment = async (
         },
       });
     }
+
+    await enqueueAuditOutbox(auditEvent, tx, adjustment.id, data.branchId);
 
     return adjustment;
   });

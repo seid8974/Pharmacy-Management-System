@@ -10,7 +10,7 @@ import {
 
 import * as stockTransferService from "../services/stockTransfer.service";
 
-import { recordAudit } from "../lib/audit";
+import { createAuditEvent } from "../lib/audit";
 
 const getUserInfo = (req: Request) => {
   const user = req.authSession?.user;
@@ -35,18 +35,19 @@ export const createStockTransfer = async (
     const data = createStockTransferSchema.parse(req.body);
     const { userId, corporationId } = getUserInfo(req);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "CREATE",
+      entity: "STOCK_TRANSFER",
+      branchId: data.fromBranchId,
+      description: "Created a stock transfer",
+    });
+
     const transfer = await stockTransferService.createStockTransfer(
       data,
       corporationId,
       userId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "CREATE",
-      entity: "STOCK_TRANSFER",
-      entityId: transfer.id,
-      description: `Created stock transfer: ${transfer.id}`,
-    });
 
     return res.status(201).json({
       message: "Stock transfer request created successfully.",
@@ -117,10 +118,18 @@ export const approveStockTransfer = async (
     const { id } = stockTransferIdSchema.parse(req.params);
     const { userId, corporationId } = getUserInfo(req);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "APPROVE",
+      entity: "STOCK_TRANSFER",
+      entityId: id,
+      description: "Approved a stock transfer",
+    });
+
     const transfer = await stockTransferService.approveStockTransfer(
       id,
       corporationId,
       userId,
+      auditEvent,
     );
 
     if (!transfer) {
@@ -128,13 +137,6 @@ export const approveStockTransfer = async (
         message: "Stock transfer not found after approval.",
       });
     }
-
-    await recordAudit(req, {
-      action: "APPROVE",
-      entity: "STOCK_TRANSFER",
-      entityId: transfer.id,
-      description: `Approved stock transfer: ${transfer.id}`,
-    });
 
     return res.status(200).json({
       message: "Stock transfer approved successfully.",
@@ -155,18 +157,19 @@ export const dispatchStockTransfer = async (
     const { id } = stockTransferIdSchema.parse(req.params);
     const { userId, corporationId } = getUserInfo(req);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "DISPATCH",
+      entity: "STOCK_TRANSFER",
+      entityId: id,
+      description: "Dispatched a stock transfer",
+    });
+
     const transfer = await stockTransferService.dispatchStockTransfer(
       id,
       corporationId,
       userId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "DISPATCH",
-      entity: "STOCK_TRANSFER",
-      entityId: transfer.id,
-      description: `Dispatched stock transfer: ${transfer.id}`,
-    });
 
     return res.status(200).json({
       message: "Stock transfer dispatched successfully.",
@@ -187,18 +190,19 @@ export const receiveStockTransfer = async (
     const { id } = stockTransferIdSchema.parse(req.params);
     const { userId, corporationId } = getUserInfo(req);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "RECEIVE",
+      entity: "STOCK_TRANSFER",
+      entityId: id,
+      description: "Received a stock transfer",
+    });
+
     const transfer = await stockTransferService.receiveStockTransfer(
       id,
       corporationId,
       userId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "RECEIVE",
-      entity: "STOCK_TRANSFER",
-      entityId: transfer.id,
-      description: `Received stock transfer: ${transfer.id}`,
-    });
 
     return res.status(200).json({
       message: "Stock transfer received successfully.",
@@ -220,11 +224,19 @@ export const rejectStockTransfer = async (
     const data = rejectStockTransferSchema.parse(req.body);
     const { userId, corporationId } = getUserInfo(req);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "REJECT",
+      entity: "STOCK_TRANSFER",
+      entityId: id,
+      description: "Rejected a stock transfer",
+    });
+
     const transfer = await stockTransferService.rejectStockTransfer(
       id,
       data,
       corporationId,
       userId,
+      auditEvent,
     );
 
     if (!transfer) {
@@ -232,13 +244,6 @@ export const rejectStockTransfer = async (
         message: "Stock transfer not found after rejection.",
       });
     }
-
-    await recordAudit(req, {
-      action: "REJECT",
-      entity: "STOCK_TRANSFER",
-      entityId: transfer.id,
-      description: `Rejected stock transfer: ${transfer.id}`,
-    });
 
     return res.status(200).json({
       message: "Stock transfer rejected successfully.",
@@ -259,10 +264,18 @@ export const cancelStockTransfer = async (
     const { id } = stockTransferIdSchema.parse(req.params);
     const { userId, corporationId } = getUserInfo(req);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "CANCEL",
+      entity: "STOCK_TRANSFER",
+      entityId: id,
+      description: "Cancelled a stock transfer",
+    });
+
     const transfer = await stockTransferService.cancelStockTransfer(
       id,
       corporationId,
       userId,
+      auditEvent,
     );
 
     if (!transfer) {
@@ -270,13 +283,6 @@ export const cancelStockTransfer = async (
         message: "Stock transfer not found after cancellation.",
       });
     }
-
-    await recordAudit(req, {
-      action: "CANCEL",
-      entity: "STOCK_TRANSFER",
-      entityId: transfer.id,
-      description: `Cancelled stock transfer: ${transfer.id}`,
-    });
 
     return res.status(200).json({
       message: "Stock transfer cancelled successfully.",

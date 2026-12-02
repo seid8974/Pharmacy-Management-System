@@ -1,4 +1,4 @@
-import { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 
 import * as corporationService from "../services/corporation.service";
 
@@ -8,35 +8,50 @@ import {
   createBranchSchema,
   updateBranchSchema,
 } from "../schemas/corporation.schema";
-import { recordAudit } from "../lib/audit";
+import {
+  createAuditEvent,
+  createCorporationCreationAuditEvent,
+} from "../lib/audit";
 
 // ==========================================
 // CORPORATION CONTROLLERS
 // ==========================================
 
 // Create corporation
-export const createCorporation = async (req: Request, res: Response) => {
+export const createCorporation = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const validatedData = createCorporationSchema.parse(req.body);
 
-    const corporation =
-      await corporationService.createCorporation(validatedData);
+    const corporation = await corporationService.createCorporation(
+      validatedData,
+      (corporationId) =>
+        createCorporationCreationAuditEvent(req, corporationId, {
+          action: "CREATE",
+          entity: "CORPORATION",
+          description: "Created an organization",
+        }),
+    );
 
     return res.status(201).json({
       success: true,
       message: "Corporation created successfully",
       data: corporation,
     });
-  } catch (error: any) {
-    return res.status(400).json({
-      success: false,
-      message: error.message,
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
 // Get all corporations
-export const getAllCorporations = async (req: Request, res: Response) => {
+export const getAllCorporations = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const corporationId = req.organizationId;
 
@@ -54,16 +69,17 @@ export const getAllCorporations = async (req: Request, res: Response) => {
       success: true,
       data: corporations,
     });
-  } catch (error: any) {
-    return res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
 // Get corporation by ID
-export const getCorporationById = async (req: Request, res: Response) => {
+export const getCorporationById = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const corporationId = req.organizationId;
 
@@ -90,16 +106,17 @@ export const getCorporationById = async (req: Request, res: Response) => {
       success: true,
       data: corporation,
     });
-  } catch (error: any) {
-    return res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
 // Update corporation
-export const updateCorporation = async (req: Request, res: Response) => {
+export const updateCorporation = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const corporationId = req.organizationId;
 
@@ -112,46 +129,65 @@ export const updateCorporation = async (req: Request, res: Response) => {
 
     const validatedData = updateCorporationSchema.parse(req.body);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "UPDATE",
+      entity: "CORPORATION",
+      entityId: corporationId,
+      description: "Updated organization settings",
+    });
+
     const corporation = await corporationService.updateCorporation(
       req.params.id as string,
       validatedData,
       corporationId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "UPDATE",
-      entity: "CORPORATION",
-      entityId: corporation.id,
-      description: "Updated corporation information",
-    });
 
     return res.status(200).json({
       success: true,
       message: "Corporation updated successfully",
       data: corporation,
     });
-  } catch (error: any) {
-    return res.status(400).json({
-      success: false,
-      message: error.message,
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
-// Delete corporation
-export const deleteCorporation = async (req: Request, res: Response) => {
+// Deactivate corporation without deleting tenant data or audit history.
+export const deactivateCorporation = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
-    await corporationService.deleteCorporation(req.params.id as string);
+    const corporationId = req.organizationId;
+
+    if (!corporationId) {
+      return res.status(403).json({
+        success: false,
+        message: "Your account is not associated with a corporation.",
+      });
+    }
+
+    const auditEvent = createAuditEvent(req, {
+      action: "DEACTIVATE",
+      entity: "CORPORATION",
+      entityId: req.params.id as string,
+      description: "Deactivated an organization",
+    });
+
+    await corporationService.deactivateCorporation(
+      req.params.id as string,
+      corporationId,
+      auditEvent,
+    );
 
     return res.status(200).json({
       success: true,
-      message: "Corporation deleted successfully",
+      message: "Corporation deactivated successfully",
     });
-  } catch (error: any) {
-    return res.status(400).json({
-      success: false,
-      message: error.message,
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
@@ -160,7 +196,11 @@ export const deleteCorporation = async (req: Request, res: Response) => {
 // ==========================================
 
 // Create branch
-export const createBranch = async (req: Request, res: Response) => {
+export const createBranch = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const corporationId = req.organizationId;
 
@@ -173,33 +213,34 @@ export const createBranch = async (req: Request, res: Response) => {
 
     const validatedData = createBranchSchema.parse(req.body);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "CREATE",
+      entity: "BRANCH",
+      description: "Created a branch",
+    });
+
     const branch = await corporationService.createBranch(
       validatedData,
       corporationId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "CREATE",
-      entity: "BRANCH",
-      entityId: branch.id,
-      description: `Created branch: ${branch.name}`,
-    });
 
     return res.status(201).json({
       success: true,
       message: "Branch created successfully",
       data: branch,
     });
-  } catch (error: any) {
-    return res.status(400).json({
-      success: false,
-      message: error.message,
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
 // Get branches by corporation
-export const getBranchesByCorporation = async (req: Request, res: Response) => {
+export const getBranchesByCorporation = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const corporationId = req.organizationId;
 
@@ -217,16 +258,17 @@ export const getBranchesByCorporation = async (req: Request, res: Response) => {
       success: true,
       data: branches,
     });
-  } catch (error: any) {
-    return res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
 // Get branch by ID
-export const getBranchById = async (req: Request, res: Response) => {
+export const getBranchById = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const corporationId = req.organizationId;
 
@@ -253,16 +295,17 @@ export const getBranchById = async (req: Request, res: Response) => {
       success: true,
       data: branch,
     });
-  } catch (error: any) {
-    return res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
 // Update branch
-export const updateBranch = async (req: Request, res: Response) => {
+export const updateBranch = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const corporationId = req.organizationId;
 
@@ -275,34 +318,36 @@ export const updateBranch = async (req: Request, res: Response) => {
 
     const validatedData = updateBranchSchema.parse(req.body);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "UPDATE",
+      entity: "BRANCH",
+      entityId: req.params.id as string,
+      description: "Updated a branch",
+    });
+
     const branch = await corporationService.updateBranch(
       req.params.id as string,
       validatedData,
       corporationId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "UPDATE",
-      entity: "BRANCH",
-      entityId: branch.id,
-      description: `Updated branch: ${branch.name}`,
-    });
 
     return res.status(200).json({
       success: true,
       message: "Branch updated successfully",
       data: branch,
     });
-  } catch (error: any) {
-    return res.status(400).json({
-      success: false,
-      message: error.message,
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
 // Activate/deactivate branch
-export const updateBranchStatus = async (req: Request, res: Response) => {
+export const updateBranchStatus = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const corporationId = req.organizationId;
 
@@ -313,20 +358,19 @@ export const updateBranchStatus = async (req: Request, res: Response) => {
       });
     }
 
+    const auditEvent = createAuditEvent(req, {
+      action: req.body.isActive ? "ACTIVATE" : "DEACTIVATE",
+      entity: "BRANCH",
+      entityId: req.params.id as string,
+      description: "Changed branch status",
+    });
+
     const branch = await corporationService.updateBranchStatus(
       req.params.id as string,
       req.body.isActive,
       corporationId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: req.body.isActive ? "ACTIVATE" : "DEACTIVATE",
-      entity: "BRANCH",
-      entityId: branch.id,
-      description: `Branch ${branch.name} ${
-        req.body.isActive ? "activated" : "deactivated"
-      }`,
-    });
 
     return res.status(200).json({
       success: true,
@@ -335,10 +379,7 @@ export const updateBranchStatus = async (req: Request, res: Response) => {
       } successfully`,
       data: branch,
     });
-  } catch (error: any) {
-    return res.status(400).json({
-      success: false,
-      message: error.message,
-    });
+  } catch (error) {
+    return next(error);
   }
 };

@@ -6,6 +6,10 @@ import type {
   CompleteSaleReturnInput,
   RejectSaleReturnInput,
 } from "../schemas/sale-return.schema";
+import {
+  enqueueAuditOutbox,
+  type AuditOutboxEvent,
+} from "./audit-outbox.service";
 
 type Tx = Prisma.TransactionClient;
 
@@ -14,10 +18,79 @@ const decimal = (value: number | string) => new Prisma.Decimal(String(value));
 const makeNumber = (prefix: string) =>
   `${prefix}-${Date.now()}-${randomUUID().slice(0, 8).toUpperCase()}`;
 
+const getReturnApprovalScope = async (
+  userId: string,
+  corporationId: string,
+  requestedBranchId?: string,
+) => {
+  const member = await prisma.member.findUnique({
+    where: {
+      organizationId_userId: {
+        organizationId: corporationId,
+        userId,
+      },
+    },
+    include: {
+      memberRoles: {
+        where: {
+          roleDefinition: { organizationId: corporationId },
+        },
+        select: {
+          roleDefinition: { select: { name: true } },
+        },
+      },
+    },
+  });
+
+  if (!member) {
+    throw new Error("You are not a member of this organization.");
+  }
+
+  const roles = new Set([
+    member.role,
+    ...member.memberRoles.map((item) => item.roleDefinition.name),
+  ]);
+  const isHQAdmin = roles.has("HQ_ADMIN");
+
+  if (!isHQAdmin && !roles.has("BRANCH_MANAGER")) {
+    throw new Error(
+      "Only HQ administrators and branch managers can approve returns.",
+    );
+  }
+
+  const branchId = isHQAdmin ? requestedBranchId : member.branchId;
+
+  if (!branchId && !isHQAdmin) {
+    throw new Error("You are not assigned to a branch.");
+  }
+
+  if (requestedBranchId && branchId !== requestedBranchId) {
+    throw new Error("You cannot approve returns for another branch.");
+  }
+
+  if (branchId) {
+    const branch = await prisma.branch.findFirst({
+      where: {
+        id: branchId,
+        corporationId,
+        isActive: true,
+      },
+      select: { id: true },
+    });
+
+    if (!branch) {
+      throw new Error("Branch not found or inactive.");
+    }
+  }
+
+  return { branchId };
+};
+
 const validateCashSession = async (
   tx: Tx,
   cashSessionId: string | undefined,
   branchId: string,
+  corporationId: string,
   method: string,
 ) => {
   if (method !== "CASH") {
@@ -38,6 +111,7 @@ const validateCashSession = async (
       status: "OPEN",
       register: {
         branchId,
+        branch: { corporationId },
         isActive: true,
       },
     },
@@ -57,7 +131,8 @@ export const createSaleReturn = async (
   data: CreateSaleReturnInput,
   saleId: string,
   corporationId: string,
-  branchId?: string,
+  branchId: string | undefined,
+  auditEvent: AuditOutboxEvent,
 ) => {
   return prisma.$transaction(
     async (tx) => {
@@ -92,6 +167,8 @@ export const createSaleReturn = async (
       const existingReturns = await tx.saleReturn.findMany({
         where: {
           saleId,
+          branchId: sale.branchId,
+          corporationId: sale.corporationId,
           status: {
             not: "REJECTED",
           },
@@ -214,6 +291,13 @@ export const createSaleReturn = async (
         },
       });
 
+      await enqueueAuditOutbox(
+        auditEvent,
+        tx,
+        saleReturn.id,
+        sale.branchId,
+      );
+
       return saleReturn;
     },
     {
@@ -312,36 +396,62 @@ export const getSaleReturnById = async (
 export const approveSaleReturn = async (
   returnId: string,
   corporationId: string,
-  branchId?: string,
+  userId: string,
+  branchId: string | undefined,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  const saleReturn = await prisma.saleReturn.findFirst({
-    where: {
-      id: returnId,
-      status: "REQUESTED",
-      sale: {
+  const access = await getReturnApprovalScope(
+    userId,
+    corporationId,
+    branchId,
+  );
+
+  return prisma.$transaction(async (tx) => {
+    const saleReturn = await tx.saleReturn.findFirst({
+      where: {
+        id: returnId,
+        status: "REQUESTED",
         corporationId,
-        ...(branchId ? { branchId } : {}),
+        ...(access.branchId ? { branchId: access.branchId } : {}),
+        sale: {
+          corporationId,
+          ...(access.branchId ? { branchId: access.branchId } : {}),
+        },
       },
-    },
-  });
+    });
 
-  if (!saleReturn) {
-    throw new Error(
-      "Requested return not found or has already been processed.",
+    if (!saleReturn) {
+      throw new Error(
+        "Requested return not found or has already been processed.",
+      );
+    }
+
+    const approvedReturn = await tx.saleReturn.update({
+      where: {
+        id_branchId_corporationId: {
+          id: saleReturn.id,
+          branchId: saleReturn.branchId,
+          corporationId,
+        },
+        status: "REQUESTED",
+      },
+      data: {
+        status: "APPROVED",
+      },
+      include: {
+        items: true,
+        sale: true,
+      },
+    });
+
+    await enqueueAuditOutbox(
+      auditEvent,
+      tx,
+      approvedReturn.id,
+      approvedReturn.branchId,
     );
-  }
 
-  return prisma.saleReturn.update({
-    where: {
-      id: returnId,
-    },
-    data: {
-      status: "APPROVED",
-    },
-    include: {
-      items: true,
-      sale: true,
-    },
+    return approvedReturn;
   });
 };
 
@@ -350,39 +460,65 @@ export const rejectSaleReturn = async (
   returnId: string,
   corporationId: string,
   data: RejectSaleReturnInput,
-  branchId?: string,
+  userId: string,
+  branchId: string | undefined,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  const saleReturn = await prisma.saleReturn.findFirst({
-    where: {
-      id: returnId,
-      status: "REQUESTED",
-      sale: {
+  const access = await getReturnApprovalScope(
+    userId,
+    corporationId,
+    branchId,
+  );
+
+  return prisma.$transaction(async (tx) => {
+    const saleReturn = await tx.saleReturn.findFirst({
+      where: {
+        id: returnId,
+        status: "REQUESTED",
         corporationId,
-        ...(branchId ? { branchId } : {}),
+        ...(access.branchId ? { branchId: access.branchId } : {}),
+        sale: {
+          corporationId,
+          ...(access.branchId ? { branchId: access.branchId } : {}),
+        },
       },
-    },
-  });
+    });
 
-  if (!saleReturn) {
-    throw new Error(
-      "Requested return not found or has already been processed.",
+    if (!saleReturn) {
+      throw new Error(
+        "Requested return not found or has already been processed.",
+      );
+    }
+
+    const rejectedReturn = await tx.saleReturn.update({
+      where: {
+        id_branchId_corporationId: {
+          id: saleReturn.id,
+          branchId: saleReturn.branchId,
+          corporationId,
+        },
+        status: "REQUESTED",
+      },
+      data: {
+        status: "REJECTED",
+        notes: data.notes
+          ? `${saleReturn.notes ?? ""}\nRejection: ${data.notes}`.trim()
+          : saleReturn.notes,
+      },
+      include: {
+        items: true,
+        sale: true,
+      },
+    });
+
+    await enqueueAuditOutbox(
+      auditEvent,
+      tx,
+      rejectedReturn.id,
+      rejectedReturn.branchId,
     );
-  }
 
-  return prisma.saleReturn.update({
-    where: {
-      id: returnId,
-    },
-    data: {
-      status: "REJECTED",
-      notes: data.notes
-        ? `${saleReturn.notes ?? ""}\nRejection: ${data.notes}`.trim()
-        : saleReturn.notes,
-    },
-    include: {
-      items: true,
-      sale: true,
-    },
+    return rejectedReturn;
   });
 };
 
@@ -391,17 +527,27 @@ export const completeSaleReturn = async (
   returnId: string,
   corporationId: string,
   data: CompleteSaleReturnInput,
-  branchId?: string,
+  userId: string,
+  branchId: string | undefined,
+  auditEvent: AuditOutboxEvent,
 ) => {
+  const access = await getReturnApprovalScope(
+    userId,
+    corporationId,
+    branchId,
+  );
+
   return prisma.$transaction(
     async (tx) => {
       const saleReturn = await tx.saleReturn.findFirst({
         where: {
           id: returnId,
           status: "APPROVED",
+          corporationId,
+          ...(access.branchId ? { branchId: access.branchId } : {}),
           sale: {
             corporationId,
-            ...(branchId ? { branchId } : {}),
+            ...(access.branchId ? { branchId: access.branchId } : {}),
           },
         },
         include: {
@@ -430,6 +576,8 @@ export const completeSaleReturn = async (
       const previousReturns = await tx.saleReturn.findMany({
         where: {
           saleId: sale.id,
+          branchId: sale.branchId,
+          corporationId,
           status: "COMPLETED",
         },
         include: {
@@ -535,6 +683,7 @@ export const completeSaleReturn = async (
           tx,
           data.cashSessionId,
           sale.branchId,
+          corporationId,
           data.method,
         );
 
@@ -598,12 +747,11 @@ export const completeSaleReturn = async (
           },
         });
 
-        await tx.inventory.update({
+        const inventoryUpdate = await tx.inventory.updateMany({
           where: {
-            branchId_medicineId: {
-              branchId: sale.branchId,
-              medicineId: returnItem.saleItem.medicineId,
-            },
+            branchId: sale.branchId,
+            medicineId: returnItem.saleItem.medicineId,
+            corporationId,
           },
           data: {
             stockQuantity: {
@@ -611,6 +759,10 @@ export const completeSaleReturn = async (
             },
           },
         });
+
+        if (inventoryUpdate.count !== 1) {
+          throw new Error("Inventory record not found for the returned item.");
+        }
 
         await tx.stockMovement.create({
           data: {
@@ -631,6 +783,8 @@ export const completeSaleReturn = async (
         await tx.saleReturnItem.update({
           where: {
             id: item.id,
+            branchId: sale.branchId,
+            corporationId,
           },
           data: {
             totalAmount: item.totalAmount,
@@ -641,7 +795,12 @@ export const completeSaleReturn = async (
       // Complete the return.
       const completedReturn = await tx.saleReturn.update({
         where: {
-          id: returnId,
+          id_branchId_corporationId: {
+            id: saleReturn.id,
+            branchId: saleReturn.branchId,
+            corporationId,
+          },
+          status: "APPROVED",
         },
         data: {
           status: "COMPLETED",
@@ -716,13 +875,24 @@ export const completeSaleReturn = async (
 
       await tx.sale.update({
         where: {
-          id: sale.id,
+          id_branchId_corporationId: {
+            id: sale.id,
+            branchId: sale.branchId,
+            corporationId,
+          },
         },
         data: {
           status: saleStatus,
           paymentStatus,
         },
       });
+
+      await enqueueAuditOutbox(
+        auditEvent,
+        tx,
+        completedReturn.id,
+        completedReturn.branchId,
+      );
 
       return completedReturn;
     },

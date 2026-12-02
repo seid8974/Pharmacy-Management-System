@@ -6,7 +6,7 @@ import {
 } from "../schemas/tax-rate.schema";
 import * as taxRateService from "../services/tax-rate.service";
 
-import { recordAudit } from "../lib/audit";
+import { createAuditEvent } from "../lib/audit";
 
 export const createTaxRate = async (
   req: Request,
@@ -16,17 +16,17 @@ export const createTaxRate = async (
   try {
     const data = createTaxRateSchema.parse(req.body);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "CREATE",
+      entity: "TAX_RATE",
+      description: "Created a tax rate",
+    });
+
     const taxRate = await taxRateService.createTaxRate(
       req.organizationId!,
       data,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-  action: "CREATE",
-  entity: "TAX_RATE",
-  entityId: taxRate.id,
-  description: `Created tax rate: ${taxRate.name}`,
-});
 
     return res.status(201).json({
       message: "Tax rate created successfully.",
@@ -82,18 +82,19 @@ export const updateTaxRate = async (
   try {
     const data = updateTaxRateSchema.parse(req.body);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "UPDATE",
+      entity: "TAX_RATE",
+      entityId: req.params.id as string,
+      description: "Updated a tax rate",
+    });
+
     const taxRate = await taxRateService.updateTaxRate(
       req.params.id as string,
       req.organizationId!,
       data,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-  action: "UPDATE",
-  entity: "TAX_RATE",
-  entityId: taxRate.id,
-  description: `Updated tax rate: ${taxRate.name}`,
-});
 
     return res.status(200).json({
       message: "Tax rate updated successfully.",
@@ -110,17 +111,18 @@ export const setDefaultTaxRate = async (
   next: NextFunction,
 ) => {
   try {
+    const auditEvent = createAuditEvent(req, {
+      action: "SET_DEFAULT",
+      entity: "TAX_RATE",
+      entityId: req.params.id as string,
+      description: "Changed the default tax rate",
+    });
+
     const taxRate = await taxRateService.setDefaultTaxRate(
       req.params.id as string,
       req.organizationId!,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-  action: "SET_DEFAULT",
-  entity: "TAX_RATE",
-  entityId: taxRate.id,
-  description: `Set default tax rate: ${taxRate.name}`,
-});
 
     return res.status(200).json({
       message: "Default tax rate updated successfully.",
@@ -139,18 +141,19 @@ export const updateTaxRateStatus = async (
   try {
     const data = updateTaxRateStatusSchema.parse(req.body);
 
+    const auditEvent = createAuditEvent(req, {
+      action: data.isActive ? "ACTIVATE" : "DEACTIVATE",
+      entity: "TAX_RATE",
+      entityId: req.params.id as string,
+      description: "Changed tax rate status",
+    });
+
     const taxRate = await taxRateService.updateTaxRateStatus(
       req.params.id as string,
       req.organizationId!,
       data.isActive,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-  action: data.isActive ? "ACTIVATE" : "DEACTIVATE",
-  entity: "TAX_RATE",
-  entityId: taxRate.id,
-  description: `Tax rate ${taxRate.id} status changed`,
-});
 
     return res.status(200).json({
       message: "Tax rate status updated successfully.",

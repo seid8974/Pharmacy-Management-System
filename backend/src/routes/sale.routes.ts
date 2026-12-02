@@ -8,10 +8,9 @@ import * as controller from "../controllers/sale.controller";
 const router = Router();
 
 router.use(authenticate);
-router.use(requirePermissions("MANAGE_SALES"));
 
-router.post("/", controller.createSale);
-router.get("/", controller.getSales);
-router.get("/:id", controller.getSaleById);
+router.post("/", requirePermissions("MANAGE_SALES"), controller.createSale);
+router.get("/", requirePermissions("VIEW_SALES"), controller.getSales);
+router.get("/:id", requirePermissions("VIEW_SALES"), controller.getSaleById);
 
 export default router;

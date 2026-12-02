@@ -40,8 +40,11 @@ async function main() {
     { name: "VIEW_MEDICINES", description: "View medicine catalog" },
     { name: "MANAGE_MEDICINES", description: "Create and update medicines" },
     { name: "MANAGE_INVENTORY", description: "Manage stock and inventory" },
+    { name: "VIEW_INVENTORY", description: "View stock and inventory" },
     { name: "MANAGE_PURCHASES", description: "Manage medicine purchases" },
+    { name: "VIEW_PURCHASES", description: "View medicine purchases" },
     { name: "MANAGE_SALES", description: "Manage pharmacy sales" },
+    { name: "VIEW_SALES", description: "View pharmacy sales" },
     { name: "MANAGE_PRESCRIPTIONS", description: "Manage prescriptions" },
     { name: "VIEW_REPORTS", description: "View pharmacy reports" },
     {
@@ -85,9 +88,12 @@ async function main() {
       "MANAGE_ROLES",
       "VIEW_MEDICINES",
       "MANAGE_MEDICINES",
+      "VIEW_INVENTORY",
       "MANAGE_INVENTORY",
       "MANAGE_PURCHASES",
+      "VIEW_PURCHASES",
       "MANAGE_SALES",
+      "VIEW_SALES",
       "MANAGE_PRESCRIPTIONS",
       "VIEW_REPORTS",
       "VIEW_TAX_RATES",
@@ -98,9 +104,12 @@ async function main() {
     BRANCH_MANAGER: [
       "MANAGE_USERS",
       "VIEW_MEDICINES",
+      "VIEW_INVENTORY",
       "MANAGE_INVENTORY",
       "MANAGE_PURCHASES",
+      "VIEW_PURCHASES",
       "MANAGE_SALES",
+      "VIEW_SALES",
       "MANAGE_PRESCRIPTIONS",
       "VIEW_REPORTS",
       "VIEW_TAX_RATES",
@@ -111,15 +120,25 @@ async function main() {
       "VIEW_MEDICINES",
       "MANAGE_PRESCRIPTIONS",
       "MANAGE_SALES",
+      "VIEW_SALES",
+      "VIEW_TAX_RATES",
+      "VIEW_INVENTORY",
+    ],
+
+    CASHIER: [
+      "VIEW_MEDICINES",
+      "VIEW_INVENTORY",
+      "MANAGE_SALES",
+      "VIEW_SALES",
       "VIEW_TAX_RATES",
     ],
 
-    CASHIER: ["VIEW_MEDICINES", "MANAGE_SALES", "VIEW_TAX_RATES"],
-
     INVENTORY_MANAGER: [
       "VIEW_MEDICINES",
+      "VIEW_INVENTORY",
       "MANAGE_INVENTORY",
       "MANAGE_PURCHASES",
+      "VIEW_PURCHASES",
       "VIEW_TAX_RATES",
     ],
   };
@@ -131,13 +150,19 @@ async function main() {
 
     if (!role) continue;
 
-    for (const permissionName of permissionNames) {
-      const permission = await prisma.permission.findUnique({
-        where: { name: permissionName },
-      });
+    const rolePermissionRecords = await prisma.permission.findMany({
+      where: { name: { in: permissionNames } },
+      select: { id: true },
+    });
 
-      if (!permission) continue;
+    await prisma.rolePermission.deleteMany({
+      where: {
+        roleId: role.id,
+        permissionId: { notIn: rolePermissionRecords.map((item) => item.id) },
+      },
+    });
 
+    for (const permission of rolePermissionRecords) {
       await prisma.rolePermission.upsert({
         where: {
           roleId_permissionId: {
@@ -183,6 +208,14 @@ async function main() {
           description: roles.find((role) => role.name === roleName)
             ?.description,
           isSystem: true,
+        },
+      });
+
+      await prisma.organizationRole.deleteMany({
+        where: {
+          organizationId: organization.id,
+          roleDefinitionId: roleDefinition.id,
+          permission: { notIn: permissionNames },
         },
       });
 

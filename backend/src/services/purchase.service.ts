@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "../config/prisma";
+import {
+  enqueueAuditOutbox,
+  type AuditOutboxEvent,
+} from "./audit-outbox.service";
 
 import type {
   CreatePurchaseInput,
@@ -97,121 +101,126 @@ export const createPurchase = async (
   data: CreatePurchaseInput,
   corporationId: string,
   userId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  const access = await getPurchaseAccess(prisma, corporationId, userId);
+  return prisma.$transaction(async (tx) => {
+    const access = await getPurchaseAccess(tx, corporationId, userId);
 
-  // Verify requested branch access.
-  if (!access.isHQAdmin && access.branchId !== data.branchId) {
-    throw new Error("You are not allowed to access this branch.");
-  }
+    // Verify requested branch access.
+    if (!access.isHQAdmin && access.branchId !== data.branchId) {
+      throw new Error("You are not allowed to access this branch.");
+    }
 
-  // Verify branch belongs to organization.
-  const branch = await prisma.branch.findFirst({
-    where: {
-      id: data.branchId,
-      corporationId,
-      isActive: true,
-    },
-  });
-
-  if (!branch) {
-    throw new Error("Branch not found or inactive.");
-  }
-
-  // Verify supplier.
-  const supplier = await prisma.supplier.findFirst({
-    where: {
-      id: data.supplierId,
-      corporationId,
-      isActive: true,
-    },
-  });
-
-  if (!supplier) {
-    throw new Error("Supplier not found or inactive.");
-  }
-
-  // Verify medicines.
-  const medicineIds = data.items.map((item) => item.medicineId);
-
-  const medicines = await prisma.medicine.findMany({
-    where: {
-      id: { in: medicineIds },
-      corporationId,
-      isActive: true,
-    },
-  });
-
-  if (medicines.length !== new Set(medicineIds).size) {
-    throw new Error("One or more medicines are invalid or inactive.");
-  }
-
-  // Calculate subtotal.
-  const subtotal = data.items.reduce(
-    (total, item) =>
-      total.add(new Prisma.Decimal(item.unitCost).mul(item.quantity)),
-    new Prisma.Decimal(0),
-  );
-
-  const taxAmount = new Prisma.Decimal(data.taxAmount ?? 0);
-  const discount = new Prisma.Decimal(data.discount ?? 0);
-
-  const totalAmount = subtotal.add(taxAmount).sub(discount);
-
-  if (totalAmount.lessThan(0)) {
-    throw new Error("Discount cannot exceed subtotal plus tax.");
-  }
-
-  const purchaseNumber = `PUR-${Date.now()}-${randomUUID().slice(0, 8)}`;
-
-  const purchase = await prisma.purchase.create({
-    data: {
-      purchaseNumber,
-      corporationId,
-      branchId: data.branchId,
-      supplierId: data.supplierId,
-
-      ...(data.invoiceNumber !== undefined && {
-        invoiceNumber: data.invoiceNumber,
-      }),
-
-      ...(data.purchaseDate !== undefined && {
-        purchaseDate: data.purchaseDate,
-      }),
-
-      subtotal,
-      taxAmount,
-      discount,
-      totalAmount,
-
-      ...(data.notes !== undefined && {
-        notes: data.notes,
-      }),
-
-      items: {
-        create: data.items.map((item) => ({
-          medicineId: item.medicineId,
-          batchNumber: item.batchNumber,
-          expiryDate: item.expiryDate,
-          quantity: item.quantity,
-          unitCost: new Prisma.Decimal(item.unitCost),
-
-          ...(item.sellingPrice != null && {
-            sellingPrice: new Prisma.Decimal(item.sellingPrice),
-          }),
-        })),
+    // Verify branch belongs to organization.
+    const branch = await tx.branch.findFirst({
+      where: {
+        id: data.branchId,
+        corporationId,
+        isActive: true,
       },
-    },
-    include: {
-      supplier: true,
-      branch: true,
-      items: {
-        include: { medicine: true },
-      },
-    },
-  });
+    });
 
-  return purchase;
+    if (!branch) {
+      throw new Error("Branch not found or inactive.");
+    }
+
+    // Verify supplier.
+    const supplier = await tx.supplier.findFirst({
+      where: {
+        id: data.supplierId,
+        corporationId,
+        isActive: true,
+      },
+    });
+
+    if (!supplier) {
+      throw new Error("Supplier not found or inactive.");
+    }
+
+    // Verify medicines.
+    const medicineIds = data.items.map((item) => item.medicineId);
+
+    const medicines = await tx.medicine.findMany({
+      where: {
+        id: { in: medicineIds },
+        corporationId,
+        isActive: true,
+      },
+    });
+
+    if (medicines.length !== new Set(medicineIds).size) {
+      throw new Error("One or more medicines are invalid or inactive.");
+    }
+
+    // Calculate subtotal.
+    const subtotal = data.items.reduce(
+      (total, item) =>
+        total.add(new Prisma.Decimal(item.unitCost).mul(item.quantity)),
+      new Prisma.Decimal(0),
+    );
+
+    const taxAmount = new Prisma.Decimal(data.taxAmount ?? 0);
+    const discount = new Prisma.Decimal(data.discount ?? 0);
+
+    const totalAmount = subtotal.add(taxAmount).sub(discount);
+
+    if (totalAmount.lessThan(0)) {
+      throw new Error("Discount cannot exceed subtotal plus tax.");
+    }
+
+    const purchaseNumber = `PUR-${Date.now()}-${randomUUID().slice(0, 8)}`;
+
+    const purchase = await tx.purchase.create({
+      data: {
+        purchaseNumber,
+        corporationId,
+        branchId: data.branchId,
+        supplierId: data.supplierId,
+
+        ...(data.invoiceNumber !== undefined && {
+          invoiceNumber: data.invoiceNumber,
+        }),
+
+        ...(data.purchaseDate !== undefined && {
+          purchaseDate: data.purchaseDate,
+        }),
+
+        subtotal,
+        taxAmount,
+        discount,
+        totalAmount,
+
+        ...(data.notes !== undefined && {
+          notes: data.notes,
+        }),
+
+        items: {
+          create: data.items.map((item) => ({
+            medicineId: item.medicineId,
+            batchNumber: item.batchNumber,
+            expiryDate: item.expiryDate,
+            quantity: item.quantity,
+            unitCost: new Prisma.Decimal(item.unitCost),
+
+            ...(item.sellingPrice != null && {
+              sellingPrice: new Prisma.Decimal(item.sellingPrice),
+            }),
+          })),
+        },
+      },
+      include: {
+        supplier: true,
+        branch: true,
+        items: {
+          include: { medicine: true },
+        },
+      },
+    });
+
+    await enqueueAuditOutbox(auditEvent, tx, purchase.id, purchase.branchId);
+
+    return purchase;
+  });
 };
 
 // ==========================================
@@ -292,73 +301,90 @@ export const updatePurchase = async (
   data: UpdatePurchaseInput,
   corporationId: string,
   userId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  const access = await getPurchaseAccess(prisma, corporationId, userId);
+  return prisma.$transaction(async (tx) => {
+    const access = await getPurchaseAccess(tx, corporationId, userId);
 
-  const purchase = await prisma.purchase.findFirst({
-    where: {
-      id,
-      corporationId,
-      ...(!access.isHQAdmin && {
-        branchId: access.branchId!,
-      }),
-    },
-  });
-
-  if (!purchase) {
-    throw new Error("Purchase not found.");
-  }
-
-  if (purchase.status !== "DRAFT") {
-    throw new Error("Only draft purchases can be updated.");
-  }
-
-  const taxAmount =
-    data.taxAmount !== undefined
-      ? new Prisma.Decimal(data.taxAmount)
-      : purchase.taxAmount;
-
-  const discount =
-    data.discount !== undefined
-      ? new Prisma.Decimal(data.discount)
-      : purchase.discount;
-
-  const totalAmount = purchase.subtotal.add(taxAmount).sub(discount);
-
-  if (totalAmount.lessThan(0)) {
-    throw new Error("Discount cannot exceed subtotal plus tax.");
-  }
-
-  const updatedPurchase = await prisma.purchase.update({
-    where: { id },
-    data: {
-      ...(data.invoiceNumber !== undefined && {
-        invoiceNumber: data.invoiceNumber,
-      }),
-
-      ...(data.purchaseDate !== undefined && {
-        purchaseDate: data.purchaseDate,
-      }),
-
-      taxAmount,
-      discount,
-      totalAmount,
-
-      ...(data.notes !== undefined && {
-        notes: data.notes,
-      }),
-    },
-    include: {
-      supplier: true,
-      branch: true,
-      items: {
-        include: { medicine: true },
+    const purchase = await tx.purchase.findFirst({
+      where: {
+        id,
+        corporationId,
+        ...(!access.isHQAdmin && {
+          branchId: access.branchId!,
+        }),
       },
-      payments: true,
-    },
-  });
+    });
 
-  return updatedPurchase;
+    if (!purchase) {
+      throw new Error("Purchase not found.");
+    }
+
+    if (purchase.status !== "DRAFT") {
+      throw new Error("Only draft purchases can be updated.");
+    }
+
+    const taxAmount =
+      data.taxAmount !== undefined
+        ? new Prisma.Decimal(data.taxAmount)
+        : purchase.taxAmount;
+
+    const discount =
+      data.discount !== undefined
+        ? new Prisma.Decimal(data.discount)
+        : purchase.discount;
+
+    const totalAmount = purchase.subtotal.add(taxAmount).sub(discount);
+
+    if (totalAmount.lessThan(0)) {
+      throw new Error("Discount cannot exceed subtotal plus tax.");
+    }
+
+    const updatedPurchase = await tx.purchase.update({
+      where: {
+        id_corporationId: {
+          id,
+          corporationId,
+        },
+        ...(!access.isHQAdmin && { branchId: access.branchId! }),
+        status: "DRAFT",
+      },
+      data: {
+        ...(data.invoiceNumber !== undefined && {
+          invoiceNumber: data.invoiceNumber,
+        }),
+
+        ...(data.purchaseDate !== undefined && {
+          purchaseDate: data.purchaseDate,
+        }),
+
+        taxAmount,
+        discount,
+        totalAmount,
+
+        ...(data.notes !== undefined && {
+          notes: data.notes,
+        }),
+      },
+      include: {
+        supplier: true,
+        branch: true,
+        items: {
+          include: { medicine: true },
+        },
+        payments: true,
+      },
+    });
+
+    await enqueueAuditOutbox(
+      auditEvent,
+      tx,
+      updatedPurchase.id,
+      updatedPurchase.branchId,
+    );
+
+    return updatedPurchase;
+  });
 };
 
 // ==========================================
@@ -369,43 +395,60 @@ export const orderPurchase = async (
   id: string,
   corporationId: string,
   userId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  const access = await getPurchaseAccess(prisma, corporationId, userId);
+  return prisma.$transaction(async (tx) => {
+    const access = await getPurchaseAccess(tx, corporationId, userId);
 
-  const purchase = await prisma.purchase.findFirst({
-    where: {
-      id,
-      corporationId,
-      ...(!access.isHQAdmin && {
-        branchId: access.branchId!,
-      }),
-    },
-  });
-
-  if (!purchase) {
-    throw new Error("Purchase not found.");
-  }
-
-  if (purchase.status !== "DRAFT") {
-    throw new Error("Only draft purchases can be ordered.");
-  }
-
-  const updatedPurchase = await prisma.purchase.update({
-    where: { id },
-    data: {
-      status: "ORDERED",
-    },
-    include: {
-      supplier: true,
-      branch: true,
-      items: {
-        include: { medicine: true },
+    const purchase = await tx.purchase.findFirst({
+      where: {
+        id,
+        corporationId,
+        ...(!access.isHQAdmin && {
+          branchId: access.branchId!,
+        }),
       },
-      payments: true,
-    },
-  });
+    });
 
-  return updatedPurchase;
+    if (!purchase) {
+      throw new Error("Purchase not found.");
+    }
+
+    if (purchase.status !== "DRAFT") {
+      throw new Error("Only draft purchases can be ordered.");
+    }
+
+    const updatedPurchase = await tx.purchase.update({
+      where: {
+        id_corporationId: {
+          id,
+          corporationId,
+        },
+        ...(!access.isHQAdmin && { branchId: access.branchId! }),
+        status: "DRAFT",
+      },
+      data: {
+        status: "ORDERED",
+      },
+      include: {
+        supplier: true,
+        branch: true,
+        items: {
+          include: { medicine: true },
+        },
+        payments: true,
+      },
+    });
+
+    await enqueueAuditOutbox(
+      auditEvent,
+      tx,
+      updatedPurchase.id,
+      updatedPurchase.branchId,
+    );
+
+    return updatedPurchase;
+  });
 };
 
 // ==========================================
@@ -417,6 +460,7 @@ export const receivePurchase = async (
   data: ReceivePurchaseInput,
   corporationId: string,
   userId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
   return prisma.$transaction(async (tx) => {
     // Use transaction client for authorization.
@@ -474,13 +518,12 @@ export const receivePurchase = async (
       }
 
       // Find existing inventory batch.
-      const existingBatch = await tx.inventoryBatch.findUnique({
+      const existingBatch = await tx.inventoryBatch.findFirst({
         where: {
-          branchId_medicineId_batchNumber: {
-            branchId: purchase.branchId,
-            medicineId: purchaseItem.medicineId,
-            batchNumber: purchaseItem.batchNumber,
-          },
+          corporationId,
+          branchId: purchase.branchId,
+          medicineId: purchaseItem.medicineId,
+          batchNumber: purchaseItem.batchNumber,
         },
       });
 
@@ -496,54 +539,85 @@ export const receivePurchase = async (
       }
 
       // Create or increase inventory batch.
-      const batch = await tx.inventoryBatch.upsert({
-        where: {
-          branchId_medicineId_batchNumber: {
+      let batchId: string;
+
+      if (existingBatch) {
+        const batchUpdate = await tx.inventoryBatch.updateMany({
+          where: {
+            id: existingBatch.id,
+            corporationId,
+            branchId: purchase.branchId,
+            medicineId: purchaseItem.medicineId,
+          },
+          data: {
+            quantity: {
+              increment: receivedItem.quantityToReceive,
+            },
+            ...(purchaseItem.sellingPrice != null && {
+              sellingPrice: purchaseItem.sellingPrice,
+            }),
+          },
+        });
+
+        if (batchUpdate.count !== 1) {
+          throw new Error("Inventory batch changed during purchase receipt.");
+        }
+
+        batchId = existingBatch.id;
+      } else {
+        const batch = await tx.inventoryBatch.create({
+          data: {
+            corporationId: purchase.corporationId,
             branchId: purchase.branchId,
             medicineId: purchaseItem.medicineId,
             batchNumber: purchaseItem.batchNumber,
+            quantity: receivedItem.quantityToReceive,
+            purchasePrice: purchaseItem.unitCost,
+            expiryDate: purchaseItem.expiryDate,
+            sellingPrice: purchaseItem.sellingPrice,
           },
-        },
-        create: {
-          corporationId: purchase.corporationId,
+        });
+
+        batchId = batch.id;
+      }
+
+      // Update inventory summary.
+      const existingInventory = await tx.inventory.findFirst({
+        where: {
+          corporationId,
           branchId: purchase.branchId,
           medicineId: purchaseItem.medicineId,
-          batchNumber: purchaseItem.batchNumber,
-          quantity: receivedItem.quantityToReceive,
-          purchasePrice: purchaseItem.unitCost,
-          expiryDate: purchaseItem.expiryDate,
-          sellingPrice: purchaseItem.sellingPrice,
-        },
-        update: {
-          quantity: {
-            increment: receivedItem.quantityToReceive,
-          },
-          ...(purchaseItem.sellingPrice != null && {
-            sellingPrice: purchaseItem.sellingPrice,
-          }),
         },
       });
 
-      // Update inventory summary.
-      await tx.inventory.upsert({
-        where: {
-          branchId_medicineId: {
+      if (existingInventory) {
+        const inventoryUpdate = await tx.inventory.updateMany({
+          where: {
+            id: existingInventory.id,
+            corporationId,
             branchId: purchase.branchId,
             medicineId: purchaseItem.medicineId,
           },
-        },
-        create: {
-          corporationId: purchase.corporationId,
-          branchId: purchase.branchId,
-          medicineId: purchaseItem.medicineId,
-          stockQuantity: receivedItem.quantityToReceive,
-        },
-        update: {
-          stockQuantity: {
-            increment: receivedItem.quantityToReceive,
+          data: {
+            stockQuantity: {
+              increment: receivedItem.quantityToReceive,
+            },
           },
-        },
-      });
+        });
+
+        if (inventoryUpdate.count !== 1) {
+          throw new Error("Inventory changed during purchase receipt.");
+        }
+      } else {
+        await tx.inventory.create({
+          data: {
+            corporationId: purchase.corporationId,
+            branchId: purchase.branchId,
+            medicineId: purchaseItem.medicineId,
+            stockQuantity: receivedItem.quantityToReceive,
+          },
+        });
+      }
 
       // Record stock movement.
       await tx.stockMovement.create({
@@ -555,24 +629,35 @@ export const receivePurchase = async (
           corporationId: purchase.corporationId,
           branchId: purchase.branchId,
           medicineId: purchaseItem.medicineId,
-          batchId: batch.id,
+          batchId,
         },
       });
 
       // Update received quantity.
-      await tx.purchaseItem.update({
-        where: { id: purchaseItem.id },
+      const itemUpdate = await tx.purchaseItem.updateMany({
+        where: {
+          id: purchaseItem.id,
+          purchaseId: id,
+          corporationId,
+          receivedQuantity: {
+            lte: purchaseItem.quantity - receivedItem.quantityToReceive,
+          },
+        },
         data: {
           receivedQuantity: {
             increment: receivedItem.quantityToReceive,
           },
         },
       });
+
+      if (itemUpdate.count !== 1) {
+        throw new Error("Purchase quantity changed during receipt.");
+      }
     }
 
     // Get updated purchase item quantities.
     const updatedItems = await tx.purchaseItem.findMany({
-      where: { purchaseId: id },
+      where: { purchaseId: id, corporationId },
     });
 
     const allReceived = updatedItems.every(
@@ -583,7 +668,16 @@ export const receivePurchase = async (
 
     // Update purchase status.
     const updatedPurchase = await tx.purchase.update({
-      where: { id },
+      where: {
+        id_corporationId: {
+          id,
+          corporationId,
+        },
+        branchId: purchase.branchId,
+        status: {
+          in: ["ORDERED", "PARTIALLY_RECEIVED"],
+        },
+      },
       data: {
         status: allReceived
           ? "RECEIVED"
@@ -601,8 +695,19 @@ export const receivePurchase = async (
       },
     });
 
+    await enqueueAuditOutbox(
+      auditEvent,
+      tx,
+      updatedPurchase.id,
+      updatedPurchase.branchId,
+    );
+
     return updatedPurchase;
-  });
+  },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    },
+  );
 };
 
 // ==========================================
@@ -614,6 +719,7 @@ export const createPurchasePayment = async (
   data: CreatePurchasePaymentInput,
   corporationId: string,
   userId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
   return prisma.$transaction(
     async (tx) => {
@@ -640,7 +746,7 @@ export const createPurchasePayment = async (
       }
 
       const paymentTotal = await tx.purchasePayment.aggregate({
-        where: { purchaseId },
+        where: { purchaseId, corporationId },
         _sum: { amount: true },
       });
 
@@ -666,6 +772,8 @@ export const createPurchasePayment = async (
         },
       });
 
+      await enqueueAuditOutbox(auditEvent, tx, payment.id, purchase.branchId);
+
       return payment;
     },
     {
@@ -682,55 +790,79 @@ export const cancelPurchase = async (
   id: string,
   corporationId: string,
   userId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  const access = await getPurchaseAccess(prisma, corporationId, userId);
+  return prisma.$transaction(
+    async (tx) => {
+      const access = await getPurchaseAccess(tx, corporationId, userId);
 
-  const purchase = await prisma.purchase.findFirst({
-    where: {
-      id,
-      corporationId,
-      ...(!access.isHQAdmin && {
-        branchId: access.branchId!,
-      }),
+      const purchase = await tx.purchase.findFirst({
+        where: {
+          id,
+          corporationId,
+          ...(!access.isHQAdmin && {
+            branchId: access.branchId!,
+          }),
+        },
+        include: {
+          items: true,
+          payments: true,
+        },
+      });
+
+      if (!purchase) {
+        throw new Error("Purchase not found.");
+      }
+
+      if (purchase.status !== "DRAFT" && purchase.status !== "ORDERED") {
+        throw new Error("Only draft or ordered purchases can be cancelled.");
+      }
+
+      const hasReceivedItems = purchase.items.some(
+        (item) => item.receivedQuantity > 0,
+      );
+
+      if (hasReceivedItems) {
+        throw new Error("Cannot cancel a purchase after receiving medicines.");
+      }
+
+      if (purchase.payments.length > 0) {
+        throw new Error("Cannot cancel a purchase with recorded payments.");
+      }
+
+      const cancelledPurchase = await tx.purchase.update({
+        where: {
+          id_corporationId: {
+            id,
+            corporationId,
+          },
+          branchId: purchase.branchId,
+          status: {
+            in: ["DRAFT", "ORDERED"],
+          },
+        },
+        data: {
+          status: "CANCELLED",
+        },
+        include: {
+          supplier: true,
+          branch: true,
+          items: true,
+          payments: true,
+        },
+      });
+
+      await enqueueAuditOutbox(
+        auditEvent,
+        tx,
+        cancelledPurchase.id,
+        cancelledPurchase.branchId,
+      );
+
+      return cancelledPurchase;
     },
-    include: {
-      items: true,
-      payments: true,
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
     },
-  });
-
-  if (!purchase) {
-    throw new Error("Purchase not found.");
-  }
-
-  if (purchase.status !== "DRAFT" && purchase.status !== "ORDERED") {
-    throw new Error("Only draft or ordered purchases can be cancelled.");
-  }
-
-  const hasReceivedItems = purchase.items.some(
-    (item) => item.receivedQuantity > 0,
   );
-
-  if (hasReceivedItems) {
-    throw new Error("Cannot cancel a purchase after receiving medicines.");
-  }
-
-  if (purchase.payments.length > 0) {
-    throw new Error("Cannot cancel a purchase with recorded payments.");
-  }
-
-  const cancelledPurchase = await prisma.purchase.update({
-    where: { id },
-    data: {
-      status: "CANCELLED",
-    },
-    include: {
-      supplier: true,
-      branch: true,
-      items: true,
-      payments: true,
-    },
-  });
-
-  return cancelledPurchase;
 };

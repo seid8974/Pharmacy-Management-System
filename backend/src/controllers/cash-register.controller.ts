@@ -11,7 +11,7 @@ import {
 
 import * as cashService from "../services/cash-register.service";
 
-import { recordAudit } from "../lib/audit";
+import { createAuditEvent } from "../lib/audit";
 
 // Check all organization roles, including additional assigned roles.
 const isHQAdmin = async (req: Request): Promise<boolean> => {
@@ -103,18 +103,19 @@ export const createCashRegister = async (
       branchId = req.memberBranchId;
     }
 
+    const auditEvent = createAuditEvent(req, {
+      action: "CREATE",
+      entity: "CASH_REGISTER",
+      branchId,
+      description: "Created a cash register",
+    });
+
     const register = await cashService.createCashRegister(
       parsed.data,
       req.organizationId!,
       branchId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "CREATE",
-      entity: "CASH_REGISTER",
-      entityId: register.id,
-      description: `Created cash register: ${register.name}`,
-    });
 
     return res.status(201).json({
       message: "Cash register created successfully.",
@@ -205,19 +206,20 @@ export const updateCashRegister = async (
       });
     }
 
+    const auditEvent = createAuditEvent(req, {
+      action: "UPDATE",
+      entity: "CASH_REGISTER",
+      entityId: req.params.id as string,
+      description: "Updated a cash register",
+    });
+
     const register = await cashService.updateCashRegister(
       req.params.id as string,
       parsed.data,
       req.organizationId!,
       branchScope,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "UPDATE",
-      entity: "CASH_REGISTER",
-      entityId: register.id,
-      description: `Updated cash register: ${register.name}`,
-    });
 
     return res.status(200).json({
       message: "Cash register updated successfully.",
@@ -255,20 +257,20 @@ export const openCashSession = async (
       });
     }
 
+    const auditEvent = createAuditEvent(req, {
+      action: "OPEN",
+      entity: "CASH_SESSION",
+      description: "Opened a cash session",
+    });
+
     const session = await cashService.openCashSession(
       req.params.registerId as string,
       parsed.data,
       req.organizationId!,
       req.authSession!.user.id,
       branchScope,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "OPEN",
-      entity: "CASH_SESSION",
-      entityId: session.id,
-      description: `Opened cash session: ${session.id}`,
-    });
 
     return res.status(201).json({
       message: "Cash session opened successfully.",
@@ -365,19 +367,22 @@ export const createCashMovement = async (
       });
     }
 
+    const auditEvent = createAuditEvent(req, {
+      action: "CREATE",
+      entity: "CASH_MOVEMENT",
+      description: "Recorded a cash movement",
+      metadata: {
+        movementType: parsed.data.type,
+      },
+    });
+
     const movement = await cashService.createCashMovement(
       req.params.sessionId as string,
       parsed.data,
       req.organizationId!,
       branchScope,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "CREATE",
-      entity: "CASH_MOVEMENT",
-      entityId: movement.id,
-      description: `Recorded cash movement: ${movement.id}`,
-    });
 
     return res.status(201).json({
       message: "Cash movement recorded successfully.",
@@ -411,20 +416,21 @@ export const closeCashSession = async (
       });
     }
 
+    const auditEvent = createAuditEvent(req, {
+      action: "CLOSE",
+      entity: "CASH_SESSION",
+      entityId: req.params.sessionId as string,
+      description: "Closed a cash session",
+    });
+
     const session = await cashService.closeCashSession(
       req.params.sessionId as string,
       parsed.data,
       req.organizationId!,
       req.authSession!.user.id,
       branchScope,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "CLOSE",
-      entity: "CASH_SESSION",
-      entityId: session.id,
-      description: `Closed cash session: ${session.id}`,
-    });
 
     return res.status(200).json({
       message: "Cash session closed successfully.",

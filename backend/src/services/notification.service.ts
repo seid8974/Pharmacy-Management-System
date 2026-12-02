@@ -169,13 +169,17 @@ export const markNotificationAsRead = async (
   id: string,
   userId: string,
   corporationId: string,
+  branchId?: string,
+  isHQAdmin = false,
 ) => {
+  const branchFilter = getBranchFilter(branchId, isHQAdmin);
   const result = await prisma.notification.updateMany({
     where: {
       id,
       userId,
       corporationId,
       isRead: false,
+      ...branchFilter,
     },
     data: {
       isRead: true,
@@ -185,7 +189,7 @@ export const markNotificationAsRead = async (
 
   if (result.count === 0) {
     const notification = await prisma.notification.findFirst({
-      where: { id, userId, corporationId },
+      where: { id, userId, corporationId, ...branchFilter },
       select: { id: true, isRead: true },
     });
 
@@ -196,8 +200,8 @@ export const markNotificationAsRead = async (
     return notification;
   }
 
-  return prisma.notification.findUnique({
-    where: { id },
+  return prisma.notification.findFirstOrThrow({
+    where: { id, userId, corporationId, ...branchFilter },
   });
 };
 
@@ -231,12 +235,15 @@ export const deleteNotification = async (
   id: string,
   userId: string,
   corporationId: string,
+  branchId?: string,
+  isHQAdmin = false,
 ) => {
   const result = await prisma.notification.deleteMany({
     where: {
       id,
       userId,
       corporationId,
+      ...getBranchFilter(branchId, isHQAdmin),
     },
   });
 

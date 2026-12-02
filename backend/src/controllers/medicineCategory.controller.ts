@@ -1,18 +1,22 @@
-import { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 import * as categoryService from "../services/medicineCategory.service";
 import {
   createMedicineCategorySchema,
   updateMedicineCategorySchema,
 } from "../schemas/medicineCategory.schema";
 
-import { recordAudit } from "../lib/audit";
+import { createAuditEvent } from "../lib/audit";
 
 const getCorporationId = (req: Request): string | null => {
   return req.organizationId ?? null;
 };
 
 // Create category
-export const createCategory = async (req: Request, res: Response) => {
+export const createCategory = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const corporationId = getCorporationId(req);
 
@@ -24,31 +28,33 @@ export const createCategory = async (req: Request, res: Response) => {
 
     const validatedData = createMedicineCategorySchema.parse(req.body);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "CREATE",
+      entity: "MEDICINE_CATEGORY",
+      description: "Created a medicine category",
+    });
+
     const category = await categoryService.createCategory(
       validatedData,
       corporationId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "CREATE",
-      entity: "MEDICINE_CATEGORY",
-      entityId: category.id,
-      description: `Created medicine category: ${category.name}`,
-    });
 
     return res.status(201).json({
       message: "Medicine category created successfully",
       data: category,
     });
-  } catch (error: any) {
-    return res.status(400).json({
-      message: error.message || "Failed to create category",
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
 // Get all categories
-export const getAllCategories = async (req: Request, res: Response) => {
+export const getAllCategories = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const corporationId = getCorporationId(req);
 
@@ -64,10 +70,8 @@ export const getAllCategories = async (req: Request, res: Response) => {
       message: "Medicine categories retrieved successfully",
       data: categories,
     });
-  } catch (error: any) {
-    return res.status(500).json({
-      message: error.message || "Failed to retrieve categories",
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
@@ -75,6 +79,7 @@ export const getAllCategories = async (req: Request, res: Response) => {
 export const getCategoriesByCorporation = async (
   req: Request,
   res: Response,
+  next: NextFunction,
 ) => {
   try {
     const corporationId = getCorporationId(req);
@@ -92,15 +97,17 @@ export const getCategoriesByCorporation = async (
       message: "Corporation categories retrieved successfully",
       data: categories,
     });
-  } catch (error: any) {
-    return res.status(500).json({
-      message: error.message || "Failed to retrieve categories",
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
 // Get one category
-export const getCategoryById = async (req: Request, res: Response) => {
+export const getCategoryById = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const corporationId = getCorporationId(req);
 
@@ -119,17 +126,17 @@ export const getCategoryById = async (req: Request, res: Response) => {
       message: "Medicine category retrieved successfully",
       data: category,
     });
-  } catch (error: any) {
-    const status = error.message === "Medicine category not found" ? 404 : 500;
-
-    return res.status(status).json({
-      message: error.message || "Failed to retrieve category",
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
 // Update category
-export const updateCategory = async (req: Request, res: Response) => {
+export const updateCategory = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const corporationId = getCorporationId(req);
 
@@ -141,34 +148,35 @@ export const updateCategory = async (req: Request, res: Response) => {
 
     const validatedData = updateMedicineCategorySchema.parse(req.body);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "UPDATE",
+      entity: "MEDICINE_CATEGORY",
+      entityId: req.params.id as string,
+      description: "Updated a medicine category",
+    });
+
     const category = await categoryService.updateCategory(
       req.params.id as string,
       corporationId,
       validatedData,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "UPDATE",
-      entity: "MEDICINE_CATEGORY",
-      entityId: category.id,
-      description: `Updated medicine category: ${category.name}`,
-    });
 
     return res.status(200).json({
       message: "Medicine category updated successfully",
       data: category,
     });
-  } catch (error: any) {
-    const status = error.message === "Medicine category not found" ? 404 : 400;
-
-    return res.status(status).json({
-      message: error.message || "Failed to update category",
-    });
+  } catch (error) {
+    return next(error);
   }
 };
 
 // Delete category
-export const deleteCategory = async (req: Request, res: Response) => {
+export const deleteCategory = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const corporationId = getCorporationId(req);
 
@@ -178,26 +186,23 @@ export const deleteCategory = async (req: Request, res: Response) => {
       });
     }
 
-    await categoryService.deleteCategory(
-      req.params.id as string,
-      corporationId,
-    );
-
-    await recordAudit(req, {
+    const auditEvent = createAuditEvent(req, {
       action: "DELETE",
       entity: "MEDICINE_CATEGORY",
       entityId: req.params.id as string,
-      description: `Deleted medicine category: ${req.params.id}`,
+      description: "Deleted a medicine category",
     });
+
+    await categoryService.deleteCategory(
+      req.params.id as string,
+      corporationId,
+      auditEvent,
+    );
 
     return res.status(200).json({
       message: "Medicine category deleted successfully",
     });
-  } catch (error: any) {
-    const status = error.message === "Medicine category not found" ? 404 : 400;
-
-    return res.status(status).json({
-      message: error.message || "Failed to delete category",
-    });
+  } catch (error) {
+    return next(error);
   }
 };

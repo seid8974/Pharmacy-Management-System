@@ -2,6 +2,10 @@ import { Prisma } from "@prisma/client";
 import { randomUUID } from "crypto";
 import prisma from "../config/prisma";
 import type { CreateSaleInput } from "../schemas/sale.schema";
+import {
+  enqueueAuditOutbox,
+  type AuditOutboxEvent,
+} from "./audit-outbox.service";
 
 type Tx = Prisma.TransactionClient;
 
@@ -57,6 +61,7 @@ const validateCashSession = async (
   tx: Tx,
   cashSessionId: string | undefined,
   branchId: string,
+  corporationId: string,
   method: string,
 ) => {
   if (method !== "CASH") {
@@ -76,6 +81,7 @@ const validateCashSession = async (
       status: "OPEN",
       register: {
         branchId,
+        branch: { corporationId },
         isActive: true,
       },
     },
@@ -95,6 +101,7 @@ export const createSale = async (
   corporationId: string,
   branchId: string,
   userId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
   return prisma.$transaction(
     async (tx) => {
@@ -178,12 +185,11 @@ export const createSale = async (
           );
         }
 
-        const inventory = await tx.inventory.findUnique({
+        const inventory = await tx.inventory.findFirst({
           where: {
-            branchId_medicineId: {
-              branchId,
-              medicineId: medicine.id,
-            },
+            branchId,
+            medicineId: medicine.id,
+            corporationId,
           },
         });
 
@@ -409,6 +415,7 @@ export const createSale = async (
           tx,
           data.payment.cashSessionId,
           branchId,
+          corporationId,
           data.payment.method,
         );
       }
@@ -488,6 +495,7 @@ export const createSale = async (
           where: {
             branchId,
             medicineId: item.medicineId,
+            corporationId,
             stockQuantity: { gte: item.quantity },
           },
           data: {
@@ -544,8 +552,12 @@ export const createSale = async (
       });
 
       // 12. Return complete sale
-      return tx.sale.findUnique({
-        where: { id: sale.id },
+      const completedSale = await tx.sale.findFirstOrThrow({
+        where: {
+          id: sale.id,
+          corporationId,
+          branchId,
+        },
         include: {
           customer: true,
           items: {
@@ -558,6 +570,10 @@ export const createSale = async (
           invoice: true,
         },
       });
+
+      await enqueueAuditOutbox(auditEvent, tx, completedSale.id);
+
+      return completedSale;
     },
     {
       isolationLevel: Prisma.TransactionIsolationLevel.Serializable,

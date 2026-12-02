@@ -5,7 +5,7 @@ import {
   updateMedicineSchema,
 } from "../schemas/medicine.schema";
 
-import { recordAudit } from "../lib/audit";
+import { createAuditEvent } from "../lib/audit";
 
 // CREATE MEDICINE
 export const createMedicine = async (
@@ -24,17 +24,17 @@ export const createMedicine = async (
 
     const validatedData = createMedicineSchema.parse(req.body);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "CREATE",
+      entity: "MEDICINE",
+      description: "Created a medicine",
+    });
+
     const medicine = await medicineService.createMedicine(
       validatedData,
       corporationId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "CREATE",
-      entity: "MEDICINE",
-      entityId: medicine.id,
-      description: `Created medicine: ${medicine.genericName} ${medicine.strength}`,
-    });
 
     return res.status(201).json({
       message: "Medicine created successfully",
@@ -121,18 +121,19 @@ export const updateMedicine = async (
 
     const validatedData = updateMedicineSchema.parse(req.body);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "UPDATE",
+      entity: "MEDICINE",
+      entityId: req.params.id!,
+      description: "Updated a medicine",
+    });
+
     const updatedMedicine = await medicineService.updateMedicine(
       req.params.id!,
       validatedData,
       corporationId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "UPDATE",
-      entity: "MEDICINE",
-      entityId: updatedMedicine.id,
-      description: `Updated medicine: ${updatedMedicine.genericName} ${updatedMedicine.strength}`,
-    });
 
     return res.status(200).json({
       message: "Medicine updated successfully",
@@ -157,17 +158,18 @@ export const deleteMedicine = async (
         .json({ message: "Corporation Information not found" });
     }
 
+    const auditEvent = createAuditEvent(req, {
+      action: "DELETE",
+      entity: "MEDICINE",
+      entityId: req.params.id!,
+      description: "Deactivated a medicine",
+    });
+
     const deletedMedicine = await medicineService.deleteMedicine(
       req.params.id!,
       corporationId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "DELETE",
-      entity: "MEDICINE",
-      entityId: deletedMedicine.id,
-      description: `Deleted medicine: ${deletedMedicine.genericName} ${deletedMedicine.strength}`,
-    });
 
     return res.status(200).json({
       message: "Medicine deleted successfully",

@@ -60,7 +60,12 @@ export const getInvoiceById = async (
         include: {
           customer: true,
           branch: true,
-          user: true,
+          user: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
           items: {
             include: {
               medicine: true,

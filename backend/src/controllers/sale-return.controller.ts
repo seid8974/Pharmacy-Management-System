@@ -1,4 +1,4 @@
-import type { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 import prisma from "../config/prisma";
 
 import {
@@ -8,25 +8,10 @@ import {
 } from "../schemas/sale-return.schema";
 
 import * as saleReturnService from "../services/sale-return.service";
-import { recordAudit } from "../lib/audit";
+import { createAuditEvent } from "../lib/audit";
 
 const httpError = (message: string, statusCode: number) =>
   Object.assign(new Error(message), { statusCode });
-
-const getErrorStatus = (error: unknown, fallback = 400): number => {
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "statusCode" in error &&
-    typeof error.statusCode === "number" &&
-    error.statusCode >= 400 &&
-    error.statusCode <= 599
-  ) {
-    return error.statusCode;
-  }
-
-  return fallback;
-};
 
 const getParam = (value: string | string[] | undefined): string => {
   if (typeof value !== "string" || !value.trim()) {
@@ -78,10 +63,11 @@ const getBranchScope = async (req: Request) => {
   return req.memberBranchId;
 };
 
-const getErrorMessage = (error: unknown) =>
-  error instanceof Error ? error.message : "An unexpected error occurred.";
-
-export const createSaleReturn = async (req: Request, res: Response) => {
+export const createSaleReturn = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const parsed = createSaleReturnSchema.safeParse(req.body);
 
@@ -94,32 +80,34 @@ export const createSaleReturn = async (req: Request, res: Response) => {
 
     const branchId = await getBranchScope(req);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "CREATE",
+      entity: "SALE_RETURN",
+      description: "Created a sale return request",
+    });
+
     const saleReturn = await saleReturnService.createSaleReturn(
       parsed.data,
       getParam(req.params.saleId),
       req.organizationId!,
       branchId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "CREATE",
-      entity: "SALE_RETURN",
-      entityId: saleReturn.id,
-      description: `Created return request for sale ${req.params.saleId}`,
-    });
 
     return res.status(201).json({
       message: "Sale return request created successfully.",
       saleReturn,
     });
   } catch (error) {
-    return res.status(getErrorStatus(error)).json({
-      message: getErrorMessage(error),
-    });
+    return next(error);
   }
 };
 
-export const getSaleReturns = async (req: Request, res: Response) => {
+export const getSaleReturns = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const branchId = await getBranchScope(req);
 
@@ -133,13 +121,15 @@ export const getSaleReturns = async (req: Request, res: Response) => {
       saleReturns,
     });
   } catch (error) {
-    return res.status(getErrorStatus(error)).json({
-      message: getErrorMessage(error),
-    });
+    return next(error);
   }
 };
 
-export const getSaleReturnById = async (req: Request, res: Response) => {
+export const getSaleReturnById = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const branchId = await getBranchScope(req);
 
@@ -154,41 +144,47 @@ export const getSaleReturnById = async (req: Request, res: Response) => {
       saleReturn,
     });
   } catch (error) {
-    return res.status(getErrorStatus(error, 404)).json({
-      message: getErrorMessage(error),
-    });
+    return next(error);
   }
 };
 
-export const approveSaleReturn = async (req: Request, res: Response) => {
+export const approveSaleReturn = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const branchId = await getBranchScope(req);
+
+    const auditEvent = createAuditEvent(req, {
+      action: "APPROVE",
+      entity: "SALE_RETURN",
+      entityId: getParam(req.params.id),
+      description: "Approved a sale return",
+    });
 
     const saleReturn = await saleReturnService.approveSaleReturn(
       getParam(req.params.id),
       req.organizationId!,
+      req.authSession!.user.id,
       branchId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "APPROVE",
-      entity: "SALE_RETURN",
-      entityId: saleReturn.id,
-      description: `Approved sale return ${saleReturn.id}`,
-    });
 
     return res.status(200).json({
       message: "Sale return approved successfully.",
       saleReturn,
     });
   } catch (error) {
-    return res.status(getErrorStatus(error)).json({
-      message: getErrorMessage(error),
-    });
+    return next(error);
   }
 };
 
-export const rejectSaleReturn = async (req: Request, res: Response) => {
+export const rejectSaleReturn = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const parsed = rejectSaleReturnSchema.safeParse(req.body);
 
@@ -201,32 +197,36 @@ export const rejectSaleReturn = async (req: Request, res: Response) => {
 
     const branchId = await getBranchScope(req);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "REJECT",
+      entity: "SALE_RETURN",
+      entityId: getParam(req.params.id),
+      description: "Rejected a sale return",
+    });
+
     const saleReturn = await saleReturnService.rejectSaleReturn(
       getParam(req.params.id),
       req.organizationId!,
       parsed.data,
+      req.authSession!.user.id,
       branchId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "REJECT",
-      entity: "SALE_RETURN",
-      entityId: saleReturn.id,
-      description: `Rejected sale return ${saleReturn.id}`,
-    });
 
     return res.status(200).json({
       message: "Sale return rejected successfully.",
       saleReturn,
     });
   } catch (error) {
-    return res.status(getErrorStatus(error)).json({
-      message: getErrorMessage(error),
-    });
+    return next(error);
   }
 };
 
-export const completeSaleReturn = async (req: Request, res: Response) => {
+export const completeSaleReturn = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const parsed = completeSaleReturnSchema.safeParse(req.body);
 
@@ -239,27 +239,27 @@ export const completeSaleReturn = async (req: Request, res: Response) => {
 
     const branchId = await getBranchScope(req);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "COMPLETE",
+      entity: "SALE_RETURN",
+      entityId: getParam(req.params.id),
+      description: "Completed a sale return",
+    });
+
     const saleReturn = await saleReturnService.completeSaleReturn(
       getParam(req.params.id),
       req.organizationId!,
       parsed.data,
+      req.authSession!.user.id,
       branchId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "COMPLETE",
-      entity: "SALE_RETURN",
-      entityId: saleReturn.id,
-      description: `Completed sale return ${saleReturn.id}`,
-    });
 
     return res.status(200).json({
       message: "Sale return completed successfully.",
       saleReturn,
     });
   } catch (error) {
-    return res.status(getErrorStatus(error)).json({
-      message: getErrorMessage(error),
-    });
+    return next(error);
   }
 };

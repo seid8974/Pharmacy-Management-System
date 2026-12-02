@@ -9,6 +9,10 @@ import type {
   CashMovementInput,
   CloseCashSessionInput,
 } from "../schemas/cash-register.schema";
+import {
+  enqueueAuditOutbox,
+  type AuditOutboxEvent,
+} from "./audit-outbox.service";
 
 type BranchScope = string | undefined;
 
@@ -68,24 +72,31 @@ export const createCashRegister = async (
   data: CreateCashRegisterInput,
   corporationId: string,
   branchId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  const branch = await prisma.branch.findFirst({
-    where: {
-      id: branchId,
-      corporationId,
-      isActive: true,
-    },
-  });
+  return prisma.$transaction(async (tx) => {
+    const branch = await tx.branch.findFirst({
+      where: {
+        id: branchId,
+        corporationId,
+        isActive: true,
+      },
+    });
 
-  if (!branch) throw new Error("Branch not found or inactive.");
+    if (!branch) throw new Error("Branch not found or inactive.");
 
-  return prisma.cashRegister.create({
-    data: {
-      name: data.name,
-      code: data.code,
-      branchId,
-    },
-    include: { branch: true },
+    const register = await tx.cashRegister.create({
+      data: {
+        name: data.name,
+        code: data.code,
+        branchId,
+      },
+      include: { branch: true },
+    });
+
+    await enqueueAuditOutbox(auditEvent, tx, register.id, branchId);
+
+    return register;
   });
 };
 
@@ -112,38 +123,75 @@ export const updateCashRegister = async (
   registerId: string,
   data: UpdateCashRegisterInput,
   corporationId: string,
-  branchId?: string,
+  branchId: string | undefined,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  const register = await findAccessibleRegister(
-    registerId,
-    corporationId,
-    branchId,
-  );
+  return prisma.$transaction(
+    async (tx) => {
+      const register = await tx.cashRegister.findFirst({
+        where: {
+          id: registerId,
+          ...registerWhere(corporationId, branchId),
+        },
+      });
 
-  if (data.isActive === false) {
-    const openSession = await prisma.cashSession.findFirst({
-      where: {
-        registerId,
-        status: "OPEN",
-      },
-    });
+      if (!register) {
+        throw new Error("Cash register not found.");
+      }
 
-    if (openSession) {
-      throw new Error(
-        "Close the active cash session before deactivating this register.",
+      if (data.isActive === false) {
+        const openSession = await tx.cashSession.findFirst({
+          where: {
+            registerId,
+            status: "OPEN",
+            register: registerWhere(corporationId, branchId),
+          },
+        });
+
+        if (openSession) {
+          throw new Error(
+            "Close the active cash session before deactivating this register.",
+          );
+        }
+      }
+
+      const updated = await tx.cashRegister.updateMany({
+        where: {
+          id: register.id,
+          ...registerWhere(corporationId, branchId),
+        },
+        data: {
+          ...(data.name !== undefined && { name: data.name }),
+          ...(data.code !== undefined && { code: data.code }),
+          ...(data.isActive !== undefined && { isActive: data.isActive }),
+        },
+      });
+
+      if (updated.count !== 1) {
+        throw new Error("Cash register not found.");
+      }
+
+      const updatedRegister = await tx.cashRegister.findFirstOrThrow({
+        where: {
+          id: registerId,
+          ...registerWhere(corporationId, branchId),
+        },
+        include: { branch: true },
+      });
+
+      await enqueueAuditOutbox(
+        auditEvent,
+        tx,
+        updatedRegister.id,
+        updatedRegister.branchId,
       );
-    }
-  }
 
-  return prisma.cashRegister.update({
-    where: { id: register.id },
-    data: {
-      ...(data.name !== undefined && { name: data.name }),
-      ...(data.code !== undefined && { code: data.code }),
-      ...(data.isActive !== undefined && { isActive: data.isActive }),
+      return updatedRegister;
     },
-    include: { branch: true },
-  });
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    },
+  );
 };
 
 // ---------------------------------------------------------------------
@@ -155,7 +203,8 @@ export const openCashSession = async (
   data: OpenCashSessionInput,
   corporationId: string,
   userId: string,
-  branchId?: string,
+  branchId: string | undefined,
+  auditEvent: AuditOutboxEvent,
 ) => {
   return prisma.$transaction(
     async (tx) => {
@@ -175,6 +224,7 @@ export const openCashSession = async (
         where: {
           registerId,
           status: "OPEN",
+          register: registerWhere(corporationId, branchId),
         },
       });
 
@@ -182,7 +232,7 @@ export const openCashSession = async (
         throw new Error("This cash register already has an open session.");
       }
 
-      return tx.cashSession.create({
+      const session = await tx.cashSession.create({
         data: {
           sessionNumber: `CS-${Date.now()}-${randomUUID()
             .slice(0, 8)
@@ -195,10 +245,14 @@ export const openCashSession = async (
         include: {
           register: { include: { branch: true } },
           openedBy: {
-            select: { id: true, name: true, email: true },
+            select: { id: true, name: true },
           },
         },
       });
+
+      await enqueueAuditOutbox(auditEvent, tx, session.id, register.branchId);
+
+      return session;
     },
     {
       isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
@@ -219,10 +273,10 @@ export const getCashSessions = async (
     include: {
       register: { include: { branch: true } },
       openedBy: {
-        select: { id: true, name: true, email: true },
+        select: { id: true, name: true },
       },
       closedBy: {
-        select: { id: true, name: true, email: true },
+        select: { id: true, name: true },
       },
     },
     orderBy: { openedAt: "desc" },
@@ -242,15 +296,19 @@ export const getCashSessionById = async (
     include: {
       register: { include: { branch: true } },
       openedBy: {
-        select: { id: true, name: true, email: true },
+        select: { id: true, name: true },
       },
       closedBy: {
-        select: { id: true, name: true, email: true },
+        select: { id: true, name: true },
       },
       movements: {
         orderBy: { createdAt: "desc" },
       },
       payments: {
+        where: {
+          corporationId,
+          ...(branchId ? { branchId } : {}),
+        },
         include: {
           sale: {
             select: {
@@ -278,7 +336,8 @@ export const createCashMovement = async (
   sessionId: string,
   data: CashMovementInput,
   corporationId: string,
-  branchId?: string,
+  branchId: string | undefined,
+  auditEvent: AuditOutboxEvent,
 ) => {
   if (
     (data.type === "CASH_IN" || data.type === "CASH_OUT") &&
@@ -287,28 +346,42 @@ export const createCashMovement = async (
     throw new Error("Cash in and cash out amounts must be positive.");
   }
 
-  return prisma.$transaction(async (tx) => {
-    const session = await findAccessibleSession(
-      tx,
-      sessionId,
-      corporationId,
-      branchId,
-    );
-
-    if (session.status !== "OPEN") {
-      throw new Error("Cannot add movements to a closed cash session.");
-    }
-
-    return tx.cashMovement.create({
-      data: {
-        type: data.type,
-        amount: new Prisma.Decimal(String(data.amount)),
-        description: data.description ?? null,
-        reference: data.reference ?? null,
+  return prisma.$transaction(
+    async (tx) => {
+      const session = await findAccessibleSession(
+        tx,
         sessionId,
-      },
-    });
-  });
+        corporationId,
+        branchId,
+      );
+
+      if (session.status !== "OPEN") {
+        throw new Error("Cannot add movements to a closed cash session.");
+      }
+
+      const movement = await tx.cashMovement.create({
+        data: {
+          type: data.type,
+          amount: new Prisma.Decimal(String(data.amount)),
+          description: data.description ?? null,
+          reference: data.reference ?? null,
+          sessionId,
+        },
+      });
+
+      await enqueueAuditOutbox(
+        auditEvent,
+        tx,
+        movement.id,
+        session.register.branchId,
+      );
+
+      return movement;
+    },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    },
+  );
 };
 
 // ---------------------------------------------------------------------
@@ -320,7 +393,8 @@ export const closeCashSession = async (
   data: CloseCashSessionInput,
   corporationId: string,
   userId: string,
-  branchId?: string,
+  branchId: string | undefined,
+  auditEvent: AuditOutboxEvent,
 ) => {
   return prisma.$transaction(
     async (tx) => {
@@ -364,8 +438,12 @@ export const closeCashSession = async (
 
       const difference = actual.sub(expected);
 
-      return tx.cashSession.update({
-        where: { id: sessionId },
+      const sessionUpdate = await tx.cashSession.updateMany({
+        where: {
+          id: sessionId,
+          status: "OPEN",
+          register: registerWhere(corporationId, branchId),
+        },
         data: {
           status: "CLOSED",
           expectedClosing: expected,
@@ -375,16 +453,36 @@ export const closeCashSession = async (
           closedById: userId,
           ...(data.notes !== undefined ? { notes: data.notes } : {}),
         },
+      });
+
+      if (sessionUpdate.count !== 1) {
+        throw new Error("This cash session is already closed.");
+      }
+
+      const closedSession = await tx.cashSession.findFirstOrThrow({
+        where: {
+          id: sessionId,
+          register: registerWhere(corporationId, branchId),
+        },
         include: {
           register: { include: { branch: true } },
           openedBy: {
-            select: { id: true, name: true, email: true },
+            select: { id: true, name: true },
           },
           closedBy: {
-            select: { id: true, name: true, email: true },
+            select: { id: true, name: true },
           },
         },
       });
+
+      await enqueueAuditOutbox(
+        auditEvent,
+        tx,
+        closedSession.id,
+        session.register.branchId,
+      );
+
+      return closedSession;
     },
     {
       isolationLevel: Prisma.TransactionIsolationLevel.Serializable,

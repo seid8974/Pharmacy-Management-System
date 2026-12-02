@@ -5,7 +5,7 @@ import {
   updateSupplierSchema,
 } from "../schemas/supplier.schema";
 
-import { recordAudit } from "../lib/audit";
+import { createAuditEvent } from "../lib/audit";
 
 // CREATE SUPPLIER
 export const createSupplier = async (
@@ -22,17 +22,17 @@ export const createSupplier = async (
 
     const validatedData = createSupplierSchema.parse(req.body);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "CREATE",
+      entity: "SUPPLIER",
+      description: "Created a supplier",
+    });
+
     const supplier = await supplierService.createSupplier(
       validatedData,
       corporationId,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "CREATE",
-      entity: "SUPPLIER",
-      entityId: supplier.id,
-      description: `Created supplier: ${supplier.id}`,
-    });
 
     return res.status(201).json({
       message: "Supplier created successfully",
@@ -119,10 +119,18 @@ export const updateSupplier = async (
 
     const validatedData = updateSupplierSchema.parse(req.body);
 
+    const auditEvent = createAuditEvent(req, {
+      action: "UPDATE",
+      entity: "SUPPLIER",
+      entityId: req.params.id,
+      description: "Updated a supplier",
+    });
+
     const updatedSupplier = await supplierService.updateSupplier(
       req.params.id,
       validatedData,
       corporationId,
+      auditEvent,
     );
 
     if (!updatedSupplier) {
@@ -130,13 +138,6 @@ export const updateSupplier = async (
         message: "Supplier not found.",
       });
     }
-
-    await recordAudit(req, {
-      action: "UPDATE",
-      entity: "SUPPLIER",
-      entityId: updatedSupplier.id,
-      description: `Updated supplier: ${updatedSupplier.id}`,
-    });
 
     return res.status(200).json({
       message: "Supplier updated successfully",
@@ -160,21 +161,22 @@ export const deleteSupplier = async (
       return res.status(403).json({ message: "Corporation access denied." });
     }
 
+    const auditEvent = createAuditEvent(req, {
+      action: "DEACTIVATE",
+      entity: "SUPPLIER",
+      entityId: req.params.id!,
+      description: "Deactivated a supplier",
+    });
+
     const supplier = await supplierService.deleteSupplier(
       req.params.id!,
       corporationId,
+      auditEvent,
     );
 
     if (!supplier) {
       return res.status(404).json({ message: "Supplier not found." });
     }
-
-    await recordAudit(req, {
-      action: "DEACTIVATE",
-      entity: "SUPPLIER",
-      entityId: supplier.id,
-      description: `Deactivated supplier: ${supplier.id}`,
-    });
 
     return res.status(200).json({
       message: "Supplier deactivated successfully.",

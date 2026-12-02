@@ -4,10 +4,15 @@ import type {
   CreateCustomerInput,
   UpdateCustomerInput,
 } from "../schemas/customer.schema";
+import {
+  enqueueAuditOutbox,
+  type AuditOutboxEvent,
+} from "./audit-outbox.service";
 
 export const createCustomer = async (
   data: CreateCustomerInput,
   corporationId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
   const customerData: Prisma.CustomerUncheckedCreateInput = {
     firstName: data.firstName,
@@ -24,8 +29,14 @@ export const createCustomer = async (
     ...(data.notes !== undefined ? { notes: data.notes } : {}),
   };
 
-  return prisma.customer.create({
-    data: customerData,
+  return prisma.$transaction(async (tx) => {
+    const customer = await tx.customer.create({
+      data: customerData,
+    });
+
+    await enqueueAuditOutbox(auditEvent, tx, customer.id);
+
+    return customer;
   });
 };
 
@@ -107,18 +118,8 @@ export const updateCustomer = async (
   id: string,
   data: UpdateCustomerInput,
   corporationId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  const customer = await prisma.customer.findFirst({
-    where: {
-      id,
-      corporationId,
-    },
-  });
-
-  if (!customer) {
-    throw new Error("Customer not found.");
-  }
-
   const updateData: Prisma.CustomerUpdateInput = {
     ...(data.firstName !== undefined
       ? { firstName: data.firstName }
@@ -137,26 +138,63 @@ export const updateCustomer = async (
     ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
   };
 
-  return prisma.customer.update({
-    where: { id },
-    data: updateData,
+  return prisma.$transaction(async (tx) => {
+    const customer = await tx.customer.findFirst({
+      where: {
+        id,
+        corporationId,
+      },
+    });
+
+    if (!customer) {
+      throw new Error("Customer not found.");
+    }
+
+    const updatedCustomer = await tx.customer.update({
+      where: {
+        id_corporationId: {
+          id,
+          corporationId,
+        },
+      },
+      data: updateData,
+    });
+
+    await enqueueAuditOutbox(auditEvent, tx, updatedCustomer.id);
+
+    return updatedCustomer;
   });
 };
 
-export const deactivateCustomer = async (id: string, corporationId: string) => {
-  const customer = await prisma.customer.findFirst({
-    where: {
-      id,
-      corporationId,
-    },
-  });
+export const deactivateCustomer = async (
+  id: string,
+  corporationId: string,
+  auditEvent: AuditOutboxEvent,
+) => {
+  return prisma.$transaction(async (tx) => {
+    const customer = await tx.customer.findFirst({
+      where: {
+        id,
+        corporationId,
+      },
+    });
 
-  if (!customer) {
-    throw new Error("Customer not found.");
-  }
+    if (!customer) {
+      throw new Error("Customer not found.");
+    }
 
-  return prisma.customer.update({
-    where: { id },
-    data: { isActive: false },
+    const deactivatedCustomer = await tx.customer.update({
+      where: {
+        id_corporationId: {
+          id,
+          corporationId,
+        },
+      },
+      data: { isActive: false },
+    });
+
+    await enqueueAuditOutbox(auditEvent, tx, deactivatedCustomer.id);
+
+    return deactivatedCustomer;
   });
 };

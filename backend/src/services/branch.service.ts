@@ -3,43 +3,54 @@ import type {
   CreateBranchInput,
   UpdateBranchInput,
 } from "../schemas/branch.schema";
+import {
+  enqueueAuditOutbox,
+  type AuditOutboxEvent,
+} from "./audit-outbox.service";
 
 export const createBranch = async (
   corporationId: string,
   data: CreateBranchInput,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  const corporation = await prisma.corporation.findUnique({
-    where: { id: corporationId },
-    select: { id: true },
-  });
+  return prisma.$transaction(async (tx) => {
+    const corporation = await tx.corporation.findUnique({
+      where: { id: corporationId },
+      select: { id: true },
+    });
 
-  if (!corporation) {
-    throw new Error("Corporation not found");
-  }
+    if (!corporation) {
+      throw new Error("Corporation not found");
+    }
 
-  const existingBranch = await prisma.branch.findFirst({
-    where: {
-      corporationId,
-      code: data.code,
-    },
-  });
+    const existingBranch = await tx.branch.findFirst({
+      where: {
+        corporationId,
+        code: data.code,
+      },
+    });
 
-  if (existingBranch) {
-    throw new Error("A branch with this code already exists");
-  }
+    if (existingBranch) {
+      throw new Error("A branch with this code already exists");
+    }
 
-  return prisma.branch.create({
-    data: {
-      name: data.name,
-      code: data.code,
-      corporationId,
-      ...(data.address !== undefined && {
-        address: data.address,
-      }),
-      ...(data.phone !== undefined && {
-        phone: data.phone,
-      }),
-    },
+    const branch = await tx.branch.create({
+      data: {
+        name: data.name,
+        code: data.code,
+        corporationId,
+        ...(data.address !== undefined && {
+          address: data.address,
+        }),
+        ...(data.phone !== undefined && {
+          phone: data.phone,
+        }),
+      },
+    });
+
+    await enqueueAuditOutbox(auditEvent, tx, branch.id, branch.id);
+
+    return branch;
   });
 };
 
@@ -69,39 +80,58 @@ export const updateBranch = async (
   corporationId: string,
   branchId: string,
   data: UpdateBranchInput,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  const branch = await getBranchById(corporationId, branchId);
+  return prisma.$transaction(async (tx) => {
+    const branch = await tx.branch.findFirst({
+      where: { id: branchId, corporationId },
+    });
 
-  if (!branch) {
-    throw new Error("Branch not found");
-  }
+    if (!branch) {
+      throw new Error("Branch not found");
+    }
 
-  if (data.code && data.code !== branch.code) {
-    const existingBranch = await prisma.branch.findFirst({
+    if (data.code && data.code !== branch.code) {
+      const existingBranch = await tx.branch.findFirst({
+        where: {
+          corporationId,
+          code: data.code,
+          NOT: { id: branchId },
+        },
+      });
+
+      if (existingBranch) {
+        throw new Error("A branch with this code already exists");
+      }
+    }
+
+    const updatedBranch = await tx.branch.update({
       where: {
-        corporationId,
-        code: data.code,
-        NOT: { id: branchId },
+        id_corporationId: {
+          id: branchId,
+          corporationId,
+        },
+      },
+      data: {
+        ...(data.name !== undefined && { name: data.name }),
+        ...(data.code !== undefined && { code: data.code }),
+        ...(data.address !== undefined && {
+          address: data.address,
+        }),
+        ...(data.phone !== undefined && {
+          phone: data.phone,
+        }),
       },
     });
 
-    if (existingBranch) {
-      throw new Error("A branch with this code already exists");
-    }
-  }
+    await enqueueAuditOutbox(
+      auditEvent,
+      tx,
+      updatedBranch.id,
+      updatedBranch.id,
+    );
 
-  return prisma.branch.update({
-    where: { id: branchId },
-    data: {
-      ...(data.name !== undefined && { name: data.name }),
-      ...(data.code !== undefined && { code: data.code }),
-      ...(data.address !== undefined && {
-        address: data.address,
-      }),
-      ...(data.phone !== undefined && {
-        phone: data.phone,
-      }),
-    },
+    return updatedBranch;
   });
 };
 
@@ -109,15 +139,34 @@ export const updateBranchStatus = async (
   corporationId: string,
   branchId: string,
   isActive: boolean,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  const branch = await getBranchById(corporationId, branchId);
+  return prisma.$transaction(async (tx) => {
+    const branch = await tx.branch.findFirst({
+      where: { id: branchId, corporationId },
+    });
 
-  if (!branch) {
-    throw new Error("Branch not found");
-  }
+    if (!branch) {
+      throw new Error("Branch not found");
+    }
 
-  return prisma.branch.update({
-    where: { id: branchId },
-    data: { isActive },
+    const updatedBranch = await tx.branch.update({
+      where: {
+        id_corporationId: {
+          id: branchId,
+          corporationId,
+        },
+      },
+      data: { isActive },
+    });
+
+    await enqueueAuditOutbox(
+      auditEvent,
+      tx,
+      updatedBranch.id,
+      updatedBranch.id,
+    );
+
+    return updatedBranch;
   });
 };

@@ -5,7 +5,7 @@ import {
 } from "../schemas/customer.schema";
 import * as customerService from "../services/customer.service";
 
-import { recordAudit } from "../lib/audit";
+import { createAuditEvent } from "../lib/audit";
 
 export const createCustomer = async (
   req: Request,
@@ -22,17 +22,17 @@ export const createCustomer = async (
       });
     }
 
+    const auditEvent = createAuditEvent(req, {
+      action: "CREATE",
+      entity: "CUSTOMER",
+      description: "Created a customer",
+    });
+
     const customer = await customerService.createCustomer(
       parsed.data,
       req.organizationId!,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "CREATE",
-      entity: "CUSTOMER",
-      entityId: customer.id,
-      description: `Created customer: ${customer.id}`,
-    });
 
     return res.status(201).json({
       message: "Customer created successfully.",
@@ -108,18 +108,19 @@ export const updateCustomer = async (
       });
     }
 
+    const auditEvent = createAuditEvent(req, {
+      action: "UPDATE",
+      entity: "CUSTOMER",
+      entityId: req.params.id as string,
+      description: "Updated a customer",
+    });
+
     const customer = await customerService.updateCustomer(
       req.params.id as string,
       parsed.data,
       req.organizationId!,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "UPDATE",
-      entity: "CUSTOMER",
-      entityId: customer.id,
-      description: `Updated customer: ${customer.id}`,
-    });
 
     return res.status(200).json({
       message: "Customer updated successfully.",
@@ -136,17 +137,18 @@ export const deactivateCustomer = async (
   next: NextFunction,
 ) => {
   try {
+    const auditEvent = createAuditEvent(req, {
+      action: "DEACTIVATE",
+      entity: "CUSTOMER",
+      entityId: req.params.id as string,
+      description: "Deactivated a customer",
+    });
+
     const customer = await customerService.deactivateCustomer(
       req.params.id as string,
       req.organizationId!,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "DEACTIVATE",
-      entity: "CUSTOMER",
-      entityId: customer.id,
-      description: `Deactivated customer: ${customer.id}`,
-    });
 
     return res.status(200).json({
       message: "Customer deactivated successfully.",

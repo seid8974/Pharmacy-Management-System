@@ -1,5 +1,9 @@
 import { randomUUID } from "crypto";
 import prisma from "../config/prisma";
+import {
+  enqueueAuditOutbox,
+  type AuditOutboxEvent,
+} from "./audit-outbox.service";
 
 const validatePermissions = async (permissionNames: string[]) => {
   const uniqueNames = [...new Set(permissionNames)];
@@ -19,6 +23,43 @@ const validatePermissions = async (permissionNames: string[]) => {
   }
 
   return uniqueNames;
+};
+
+const assertHQAdmin = async (organizationId: string, userId: string) => {
+  const membership = await prisma.member.findUnique({
+    where: {
+      organizationId_userId: {
+        organizationId,
+        userId,
+      },
+    },
+    include: {
+      memberRoles: {
+        where: {
+          roleDefinition: { organizationId },
+        },
+        select: {
+          roleDefinition: {
+            select: { name: true },
+          },
+        },
+      },
+    },
+  });
+
+  if (!membership) {
+    throw new Error("You are not a member of this organization");
+  }
+
+  const isHQAdmin =
+    membership.role === "HQ_ADMIN" ||
+    membership.memberRoles.some(
+      (item) => item.roleDefinition.name === "HQ_ADMIN",
+    );
+
+  if (!isHQAdmin) {
+    throw new Error("Only HQ administrators can manage organization roles");
+  }
 };
 
 export const getAllRoles = async (organizationId: string) => {
@@ -98,12 +139,15 @@ export const getAllPermissions = async () => {
 
 export const createRole = async (
   organizationId: string,
+  actorUserId: string,
   data: {
     name: string;
     description?: string | null;
     permissions: string[];
   },
+  auditEvent: AuditOutboxEvent,
 ) => {
+  await assertHQAdmin(organizationId, actorUserId);
   const permissions = await validatePermissions(data.permissions);
 
   const existing = await prisma.organizationRoleDefinition.findUnique({
@@ -140,25 +184,32 @@ export const createRole = async (
       });
     }
 
-    return {
+    const createdRole = {
       id: role.id,
       name: role.name,
       description: role.description,
       isSystem: role.isSystem,
       permissions,
     };
+
+    await enqueueAuditOutbox(auditEvent, tx, createdRole.id);
+
+    return createdRole;
   });
 };
 
 export const updateRole = async (
   organizationId: string,
   roleId: string,
+  actorUserId: string,
   data: {
     name?: string;
     description?: string | null;
     permissions?: string[];
   },
+  auditEvent: AuditOutboxEvent,
 ) => {
+  await assertHQAdmin(organizationId, actorUserId);
   const existing = await prisma.organizationRoleDefinition.findFirst({
     where: { id: roleId, organizationId },
   });
@@ -291,40 +342,59 @@ export const updateRole = async (
         })
       ).map((item) => item.permission);
 
-    return {
+    const finalRole = {
       id: updatedRole.id,
       name: updatedRole.name,
       description: updatedRole.description,
       isSystem: updatedRole.isSystem,
       permissions: finalPermissions,
     };
+
+    await enqueueAuditOutbox(auditEvent, tx, finalRole.id);
+
+    return finalRole;
   });
 };
 
-export const deleteRole = async (organizationId: string, roleId: string) => {
-  const role = await prisma.organizationRoleDefinition.findFirst({
-    where: { id: roleId, organizationId },
+export const deleteRole = async (
+  organizationId: string,
+  roleId: string,
+  actorUserId: string,
+  auditEvent: AuditOutboxEvent,
+) => {
+  await assertHQAdmin(organizationId, actorUserId);
+  return prisma.$transaction(async (tx) => {
+    const role = await tx.organizationRoleDefinition.findFirst({
+      where: { id: roleId, organizationId },
+    });
+
+    if (!role) throw new Error("Role not found");
+    if (role.isSystem) throw new Error("System roles cannot be deleted");
+
+    const [assignedMemberRoles, primaryRoleMembers] = await Promise.all([
+      tx.memberRole.count({
+        where: { roleDefinitionId: roleId, member: { organizationId } },
+      }),
+      tx.member.count({
+        where: { organizationId, role: role.name },
+      }),
+    ]);
+
+    if (assignedMemberRoles > 0 || primaryRoleMembers > 0) {
+      throw new Error("Cannot delete a role that is assigned to staff");
+    }
+
+    await tx.organizationRoleDefinition.delete({
+      where: {
+        id_organizationId: {
+          id: roleId,
+          organizationId,
+        },
+      },
+    });
+
+    await enqueueAuditOutbox(auditEvent, tx, roleId);
+
+    return { id: roleId, message: "Role deleted successfully" };
   });
-
-  if (!role) throw new Error("Role not found");
-  if (role.isSystem) throw new Error("System roles cannot be deleted");
-
-  const [assignedMemberRoles, primaryRoleMembers] = await Promise.all([
-    prisma.memberRole.count({
-      where: { roleDefinitionId: roleId, member: { organizationId } },
-    }),
-    prisma.member.count({
-      where: { organizationId, role: role.name },
-    }),
-  ]);
-
-  if (assignedMemberRoles > 0 || primaryRoleMembers > 0) {
-    throw new Error("Cannot delete a role that is assigned to staff");
-  }
-
-  await prisma.organizationRoleDefinition.delete({
-    where: { id: roleId },
-  });
-
-  return { id: roleId, message: "Role deleted successfully" };
 };

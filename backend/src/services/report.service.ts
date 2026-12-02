@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import prisma from "../config/prisma";
 
 type ReportFilters = {
@@ -7,10 +8,10 @@ type ReportFilters = {
   endDate?: string;
 };
 
-const db = prisma as any;
-
-const getDateFilter = (filters: ReportFilters, field = "saleDate") => {
-  const dateFilter: Record<string, Date> = {};
+const getDateRange = (
+  filters: ReportFilters,
+): Prisma.DateTimeFilter | undefined => {
+  const dateFilter: Prisma.DateTimeFilter = {};
 
   if (filters.startDate) {
     dateFilter.gte = new Date(filters.startDate);
@@ -18,40 +19,48 @@ const getDateFilter = (filters: ReportFilters, field = "saleDate") => {
 
   if (filters.endDate) {
     const end = new Date(filters.endDate);
-    end.setHours(23, 59, 59, 999);
+    end.setUTCHours(23, 59, 59, 999);
     dateFilter.lte = end;
   }
 
-  return Object.keys(dateFilter).length ? { [field]: dateFilter } : {};
+  return Object.keys(dateFilter).length ? dateFilter : undefined;
 };
 
 const getBranchFilter = (filters: ReportFilters) =>
   filters.branchId ? { branchId: filters.branchId } : {};
 
-const getSaleWhere = (filters: ReportFilters) => ({
-  corporationId: filters.organizationId,
-  ...getBranchFilter(filters),
-  ...getDateFilter(filters),
-  status: {
-    in: ["COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED"],
-  },
-});
+const getSaleWhere = (filters: ReportFilters): Prisma.SaleWhereInput => {
+  const dateRange = getDateRange(filters);
+  return {
+    corporationId: filters.organizationId,
+    ...getBranchFilter(filters),
+    ...(dateRange ? { saleDate: dateRange } : {}),
+    status: {
+      in: ["COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED"],
+    },
+  };
+};
 
-const getPurchaseWhere = (filters: ReportFilters) => ({
-  corporationId: filters.organizationId,
-  ...getBranchFilter(filters),
-  ...getDateFilter(filters, "purchaseDate"),
-  status: {
-    not: "CANCELLED",
-  },
-});
+const getPurchaseWhere = (
+  filters: ReportFilters,
+): Prisma.PurchaseWhereInput => {
+  const dateRange = getDateRange(filters);
+  return {
+    corporationId: filters.organizationId,
+    ...getBranchFilter(filters),
+    ...(dateRange ? { purchaseDate: dateRange } : {}),
+    status: {
+      not: "CANCELLED",
+    },
+  };
+};
 
 // --------------------------------------------------
 // COMPLETED RETURN METRICS
 // --------------------------------------------------
 
 const getCompletedReturns = async (filters: ReportFilters) => {
-  return db.saleReturn.findMany({
+  return prisma.saleReturn.findMany({
     where: {
       status: "COMPLETED",
       sale: {
@@ -62,6 +71,13 @@ const getCompletedReturns = async (filters: ReportFilters) => {
       refund: true,
       items: {
         include: {
+          saleItem: {
+            select: {
+              id: true,
+              quantity: true,
+              taxAmount: true,
+            },
+          },
           batch: {
             select: {
               purchasePrice: true,
@@ -78,10 +94,20 @@ const getReturnMetrics = async (filters: ReportFilters) => {
 
   let returnedSalesValue = 0;
   let actualRefunds = 0;
+  const returnedQuantitiesBySaleItem = new Map<
+    string,
+    { originalQuantity: number; quantity: number; taxAmount: Prisma.Decimal }
+  >();
 
   for (const saleReturn of returns) {
     for (const item of saleReturn.items) {
-      returnedSalesValue += Number(item.totalAmount ?? 0);
+      returnedSalesValue += Number(item.totalAmount);
+      const current = returnedQuantitiesBySaleItem.get(item.saleItem.id);
+      returnedQuantitiesBySaleItem.set(item.saleItem.id, {
+        originalQuantity: item.saleItem.quantity,
+        quantity: (current?.quantity ?? 0) + item.quantity,
+        taxAmount: item.saleItem.taxAmount,
+      });
     }
 
     // Only count money actually refunded successfully.
@@ -90,8 +116,21 @@ const getReturnMetrics = async (filters: ReportFilters) => {
     }
   }
 
+  const returnedTaxAmount = [...returnedQuantitiesBySaleItem.values()].reduce(
+    (total, item) => {
+      const quantity = Math.min(item.quantity, item.originalQuantity);
+      const tax = item.taxAmount
+        .mul(quantity)
+        .div(item.originalQuantity)
+        .toDecimalPlaces(2);
+      return total + Number(tax);
+    },
+    0,
+  );
+
   return {
     returnedSalesValue,
+    returnedTaxAmount,
     actualRefunds,
     completedReturnCount: returns.length,
   };
@@ -103,7 +142,7 @@ const getReturnMetrics = async (filters: ReportFilters) => {
 
 const getCostOfGoodsSold = async (filters: ReportFilters) => {
   const [items, returns] = await Promise.all([
-    db.saleItem.findMany({
+    prisma.saleItem.findMany({
       where: {
         sale: {
           is: getSaleWhere(filters),
@@ -122,15 +161,15 @@ const getCostOfGoodsSold = async (filters: ReportFilters) => {
   ]);
 
   // Original cost of all sold items.
-  const originalCogs = items.reduce((total: number, item: any) => {
+  const originalCogs = items.reduce((total, item) => {
     const purchasePrice = Number(item.batch?.purchasePrice ?? 0);
     return total + purchasePrice * Number(item.quantity);
   }, 0);
 
   // Reverse COGS only for completed returns that were restocked.
-  const restockedCost = returns.reduce((total: number, saleReturn: any) => {
+  const restockedCost = returns.reduce((total, saleReturn) => {
     const returnCost = saleReturn.items.reduce(
-      (itemTotal: number, item: any) => {
+      (itemTotal, item) => {
         if (!item.restock) return itemTotal;
 
         const purchasePrice = Number(item.batch?.purchasePrice ?? 0);
@@ -151,11 +190,12 @@ const getCostOfGoodsSold = async (filters: ReportFilters) => {
 // --------------------------------------------------
 
 const getPaidExpenses = async (filters: ReportFilters) => {
-  const result = await db.expense.aggregate({
+  const dateRange = getDateRange(filters);
+  const result = await prisma.expense.aggregate({
     where: {
       corporationId: filters.organizationId,
       ...getBranchFilter(filters),
-      ...getDateFilter(filters, "expenseDate"),
+      ...(dateRange ? { expenseDate: dateRange } : {}),
       status: "PAID",
     },
     _sum: {
@@ -184,7 +224,7 @@ export const getDashboardReport = async (filters: ReportFilters) => {
     lowStockCount,
     expiringBatches,
   ] = await Promise.all([
-    db.sale.aggregate({
+    prisma.sale.aggregate({
       where: saleWhere,
       _count: { id: true },
       _sum: {
@@ -194,7 +234,7 @@ export const getDashboardReport = async (filters: ReportFilters) => {
       },
     }),
 
-    db.purchase.aggregate({
+    prisma.purchase.aggregate({
       where: purchaseWhere,
       _count: { id: true },
       _sum: {
@@ -206,7 +246,7 @@ export const getDashboardReport = async (filters: ReportFilters) => {
     getCostOfGoodsSold(filters),
     getPaidExpenses(filters),
 
-    db.inventoryBatch.findMany({
+    prisma.inventoryBatch.findMany({
       where: {
         branch: {
           corporationId: filters.organizationId,
@@ -222,19 +262,19 @@ export const getDashboardReport = async (filters: ReportFilters) => {
       },
     }),
 
-    db.inventory.count({
+    prisma.inventory.count({
       where: {
         branch: {
           corporationId: filters.organizationId,
         },
         ...getBranchFilter(filters),
         stockQuantity: {
-          lte: db.inventory.fields.minimumStock,
+          lte: prisma.inventory.fields.minimumStock,
         },
       },
     }),
 
-    db.inventoryBatch.count({
+    prisma.inventoryBatch.count({
       where: {
         branch: {
           corporationId: filters.organizationId,
@@ -252,11 +292,17 @@ export const getDashboardReport = async (filters: ReportFilters) => {
   ]);
 
   const grossSales = Number(sales._sum.totalAmount ?? 0);
+  const grossTax = Number(sales._sum.taxAmount ?? 0);
+  const grossRevenueExcludingTax = grossSales - grossTax;
+  const returnedRevenueExcludingTax =
+    returnMetrics.returnedSalesValue - returnMetrics.returnedTaxAmount;
+  const netRevenueExcludingTax =
+    grossRevenueExcludingTax - returnedRevenueExcludingTax;
 
   const netSales = grossSales - returnMetrics.returnedSalesValue;
 
   const inventoryValue = inventory.reduce(
-    (total: number, batch: any) =>
+    (total, batch) =>
       total + Number(batch.quantity) * Number(batch.purchasePrice),
     0,
   );
@@ -269,7 +315,11 @@ export const getDashboardReport = async (filters: ReportFilters) => {
       refunds: returnMetrics.actualRefunds,
       completedReturnCount: returnMetrics.completedReturnCount,
       netSales,
-      taxCollected: Number(sales._sum.taxAmount ?? 0),
+      grossRevenueExcludingTax,
+      netRevenueExcludingTax,
+      taxCollected: grossTax,
+      taxRefunded: returnMetrics.returnedTaxAmount,
+      netTaxCollected: grossTax - returnMetrics.returnedTaxAmount,
       discounts: Number(sales._sum.discount ?? 0),
     },
 
@@ -280,9 +330,9 @@ export const getDashboardReport = async (filters: ReportFilters) => {
 
     profitability: {
       costOfGoodsSold: cogs,
-      grossProfit: netSales - cogs,
+      grossProfit: netRevenueExcludingTax - cogs,
       operatingExpenses: expenses,
-      netProfit: netSales - cogs - expenses,
+      netProfit: netRevenueExcludingTax - cogs - expenses,
     },
 
     inventory: {
@@ -306,7 +356,7 @@ export const getSalesReport = async (
   const skip = (page - 1) * limit;
 
   const [sales, total, summary, returnMetrics] = await Promise.all([
-    db.sale.findMany({
+    prisma.sale.findMany({
       where,
       include: {
         branch: {
@@ -335,9 +385,9 @@ export const getSalesReport = async (
       take: limit,
     }),
 
-    db.sale.count({ where }),
+    prisma.sale.count({ where }),
 
-    db.sale.aggregate({
+    prisma.sale.aggregate({
       where,
       _sum: {
         subtotal: true,
@@ -351,6 +401,9 @@ export const getSalesReport = async (
   ]);
 
   const grossSales = Number(summary._sum.totalAmount ?? 0);
+  const grossTax = Number(summary._sum.taxAmount ?? 0);
+  const returnedRevenueExcludingTax =
+    returnMetrics.returnedSalesValue - returnMetrics.returnedTaxAmount;
 
   return {
     summary: {
@@ -363,6 +416,10 @@ export const getSalesReport = async (
       refunds: returnMetrics.actualRefunds,
       completedReturnCount: returnMetrics.completedReturnCount,
       netSales: grossSales - returnMetrics.returnedSalesValue,
+      netRevenueExcludingTax:
+        grossSales - grossTax - returnedRevenueExcludingTax,
+      taxRefunded: returnMetrics.returnedTaxAmount,
+      netTaxCollected: grossTax - returnMetrics.returnedTaxAmount,
     },
 
     sales,
@@ -389,7 +446,7 @@ export const getPurchasesReport = async (
   const skip = (page - 1) * limit;
 
   const [purchases, total, summary] = await Promise.all([
-    db.purchase.findMany({
+    prisma.purchase.findMany({
       where,
       include: {
         supplier: {
@@ -414,9 +471,9 @@ export const getPurchasesReport = async (
       take: limit,
     }),
 
-    db.purchase.count({ where }),
+    prisma.purchase.count({ where }),
 
-    db.purchase.groupBy({
+    prisma.purchase.groupBy({
       by: ["status"],
       where,
       _count: {
@@ -429,7 +486,7 @@ export const getPurchasesReport = async (
   ]);
 
   return {
-    summary: summary.map((item: any) => ({
+    summary: summary.map((item) => ({
       status: item.status,
       purchaseCount: item._count.id,
       totalAmount: Number(item._sum.totalAmount ?? 0),
@@ -452,7 +509,7 @@ export const getPurchasesReport = async (
 
 export const getProfitLossReport = async (filters: ReportFilters) => {
   const [sales, returnMetrics, cogs, expenses, purchases] = await Promise.all([
-    db.sale.aggregate({
+    prisma.sale.aggregate({
       where: getSaleWhere(filters),
       _sum: {
         totalAmount: true,
@@ -464,7 +521,7 @@ export const getProfitLossReport = async (filters: ReportFilters) => {
     getCostOfGoodsSold(filters),
     getPaidExpenses(filters),
 
-    db.purchase.aggregate({
+    prisma.purchase.aggregate({
       where: getPurchaseWhere(filters),
       _sum: {
         totalAmount: true,
@@ -473,8 +530,11 @@ export const getProfitLossReport = async (filters: ReportFilters) => {
   ]);
 
   const grossSales = Number(sales._sum.totalAmount ?? 0);
-
-  const netSales = grossSales - returnMetrics.returnedSalesValue;
+  const grossTax = Number(sales._sum.taxAmount ?? 0);
+  const grossRevenueExcludingTax = grossSales - grossTax;
+  const returnedRevenueExcludingTax =
+    returnMetrics.returnedSalesValue - returnMetrics.returnedTaxAmount;
+  const netSales = grossRevenueExcludingTax - returnedRevenueExcludingTax;
 
   const grossProfit = netSales - cogs;
   const netProfit = grossProfit - expenses;
@@ -486,7 +546,11 @@ export const getProfitLossReport = async (filters: ReportFilters) => {
       refunds: returnMetrics.actualRefunds,
       completedReturnCount: returnMetrics.completedReturnCount,
       netSales,
-      taxAmount: Number(sales._sum.taxAmount ?? 0),
+      grossRevenueExcludingTax,
+      returnedRevenueExcludingTax,
+      taxAmount: grossTax,
+      taxRefunded: returnMetrics.returnedTaxAmount,
+      netTaxCollected: grossTax - returnMetrics.returnedTaxAmount,
     },
 
     costs: {
@@ -516,7 +580,7 @@ export const getInventoryReport = async (filters: ReportFilters) => {
 
   const [batches, inventory, expiredBatches, expiringBatches] =
     await Promise.all([
-      db.inventoryBatch.findMany({
+      prisma.inventoryBatch.findMany({
         where: {
           ...branchWhere,
           quantity: {
@@ -544,7 +608,7 @@ export const getInventoryReport = async (filters: ReportFilters) => {
         },
       }),
 
-      db.inventory.findMany({
+      prisma.inventory.findMany({
         where: branchWhere,
         include: {
           medicine: {
@@ -563,7 +627,7 @@ export const getInventoryReport = async (filters: ReportFilters) => {
         },
       }),
 
-      db.inventoryBatch.count({
+      prisma.inventoryBatch.count({
         where: {
           ...branchWhere,
           quantity: { gt: 0 },
@@ -571,7 +635,7 @@ export const getInventoryReport = async (filters: ReportFilters) => {
         },
       }),
 
-      db.inventoryBatch.count({
+      prisma.inventoryBatch.count({
         where: {
           ...branchWhere,
           quantity: { gt: 0 },
@@ -584,13 +648,13 @@ export const getInventoryReport = async (filters: ReportFilters) => {
     ]);
 
   const inventoryValue = batches.reduce(
-    (total: number, batch: any) =>
+    (total, batch) =>
       total + Number(batch.quantity) * Number(batch.purchasePrice),
     0,
   );
 
   const lowStock = inventory.filter(
-    (item: any) => Number(item.stockQuantity) <= Number(item.minimumStock),
+    (item) => Number(item.stockQuantity) <= Number(item.minimumStock),
   );
 
   return {
@@ -618,7 +682,7 @@ export const getBestSellingMedicines = async (
   limit: number,
 ) => {
   const [items, returns] = await Promise.all([
-    db.saleItem.findMany({
+    prisma.saleItem.findMany({
       where: {
         sale: {
           is: getSaleWhere(filters),
@@ -637,7 +701,7 @@ export const getBestSellingMedicines = async (
       },
     }),
 
-    db.saleReturn.findMany({
+    prisma.saleReturn.findMany({
       where: {
         status: "COMPLETED",
         sale: {
@@ -659,7 +723,13 @@ export const getBestSellingMedicines = async (
     }),
   ]);
 
-  const grouped = new Map<string, any>();
+  type BestSellingMedicine = {
+    medicine: (typeof items)[number]["medicine"];
+    quantitySold: number;
+    salesAmount: number;
+    itemCount: number;
+  };
+  const grouped = new Map<string, BestSellingMedicine>();
 
   for (const item of items) {
     const medicineId = item.medicineId;
@@ -674,6 +744,7 @@ export const getBestSellingMedicines = async (
     }
 
     const current = grouped.get(medicineId);
+    if (!current) continue;
 
     current.quantitySold += Number(item.quantity);
     current.salesAmount += Number(item.totalPrice);
@@ -722,7 +793,7 @@ export const getSalesTrends = async (
   filters: ReportFilters,
   interval: "daily" | "monthly",
 ) => {
-  const sales = await db.sale.findMany({
+  const sales = await prisma.sale.findMany({
     where: getSaleWhere(filters),
     select: {
       saleDate: true,
@@ -776,7 +847,7 @@ export const branchBelongsToOrganization = async (
   branchId: string,
   organizationId: string,
 ) => {
-  return db.branch.findFirst({
+  return prisma.branch.findFirst({
     where: {
       id: branchId,
       corporationId: organizationId,

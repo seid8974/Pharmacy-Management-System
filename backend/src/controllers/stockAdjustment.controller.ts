@@ -8,7 +8,7 @@ import {
 
 import * as stockAdjustmentService from "../services/stockAdjustment.service";
 
-import { recordAudit } from "../lib/audit";
+import { createAuditEvent } from "../lib/audit";
 
 function getUserInfo(req: Request) {
   const user = req.authSession!.user;
@@ -32,18 +32,19 @@ export const createStockAdjustment = async (
     const data = createStockAdjustmentSchema.parse(req.body);
     const { userId, corporationId } = getUserInfo(req);
 
-    const adjustment = await stockAdjustmentService.createStockAdjustment(
+   const auditEvent = createAuditEvent(req, {
+     action: "CREATE",
+     entity: "STOCK_ADJUSTMENT",
+     branchId: data.branchId,
+     description: "Created a stock adjustment",
+   });
+
+   const adjustment = await stockAdjustmentService.createStockAdjustment(
       data,
       corporationId,
       userId,
+     auditEvent,
     );
-
-    await recordAudit(req, {
-  action: "CREATE",
-  entity: "STOCK_ADJUSTMENT",
-  entityId: adjustment.id,
-  description: `Created stock adjustment: ${adjustment.id}`,
-});
 
     res.status(201).json({
       message: "Stock adjustment created successfully.",

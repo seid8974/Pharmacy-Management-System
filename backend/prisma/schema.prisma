@@ -200,12 +200,26 @@ enum CashMovementType {
   ADJUSTMENT
 }
 
+enum AuditActorType {
+  HUMAN
+  SYSTEM
+}
+
+enum AuditOutboxStatus {
+  PENDING
+  PROCESSING
+  RETRY
+  DELIVERED
+  FAILED
+}
+
 model Corporation {
   id        String   @id @default(uuid())
   name      String
   email     String?  @unique
   phone     String?
   address   String?
+  isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -228,6 +242,7 @@ model Corporation {
 
   notifications Notification[]
   auditLogs     AuditLog[]
+  auditOutbox   AuditOutbox[]
   expenses      Expense[]
 
   taxRates TaxRate[]
@@ -269,6 +284,7 @@ model Branch {
 
   cashRegisters CashRegister[]
   notifications Notification[]
+  auditOutbox   AuditOutbox[]
 
   members Member[]
 
@@ -1363,6 +1379,40 @@ model AuditLog {
   @@index([entity, entityId])
   @@index([action])
   @@index([createdAt])
+}
+
+model AuditOutbox {
+  id              String            @id @default(uuid())
+  eventId         String            @unique @default(uuid())
+  corporationId   String
+  corporation     Corporation       @relation(fields: [corporationId], references: [id], onDelete: Restrict)
+  branchId        String?
+  branch          Branch?           @relation(fields: [branchId, corporationId], references: [id, corporationId], onDelete: Restrict)
+  actorId         String?
+  actorType       AuditActorType
+  systemActor     String?
+  action          String
+  entity          String
+  entityId        String?
+  description     String?
+  metadata        Json?
+  ipAddress       String?
+  userAgent       String?
+  status          AuditOutboxStatus @default(PENDING)
+  attemptCount    Int               @default(0)
+  manualReplayCount Int             @default(0)
+  createdAt       DateTime          @default(now())
+  processingAt    DateTime?
+  processedAt     DateTime?
+  failedAt        DateTime?
+  nextAttemptAt   DateTime          @default(now())
+  lastError       String?           @db.VarChar(500)
+
+  @@index([status, nextAttemptAt])
+  @@index([status, processingAt])
+  @@index([status, createdAt])
+  @@index([corporationId, createdAt])
+  @@index([branchId])
 }
 
 model Session {

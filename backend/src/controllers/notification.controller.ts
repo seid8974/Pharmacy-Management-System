@@ -1,4 +1,4 @@
-import { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 import { NotificationType } from "@prisma/client";
 import prisma from "../config/prisma";
 import * as notificationService from "../services/notification.service";
@@ -88,7 +88,11 @@ const getPositiveNumber = (
 /**
  * GET /api/notifications
  */
-export const getMyNotifications = async (req: Request, res: Response) => {
+export const getMyNotifications = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const userId = getUserId(req);
     const { isHQAdmin, branchId } = await getBranchScope(req);
@@ -143,19 +147,18 @@ export const getMyNotifications = async (req: Request, res: Response) => {
       ...result,
     });
   } catch (error) {
-    return res.status(400).json({
-      message:
-        error instanceof Error
-          ? error.message
-          : "Failed to retrieve notifications.",
-    });
+    return next(error);
   }
 };
 
 /**
  * GET /api/notifications/unread-count
  */
-export const getUnreadCount = async (req: Request, res: Response) => {
+export const getUnreadCount = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const userId = getUserId(req);
     const { isHQAdmin, branchId } = await getBranchScope(req);
@@ -172,19 +175,18 @@ export const getUnreadCount = async (req: Request, res: Response) => {
       unreadCount: count,
     });
   } catch (error) {
-    return res.status(400).json({
-      message:
-        error instanceof Error
-          ? error.message
-          : "Failed to retrieve unread count.",
-    });
+    return next(error);
   }
 };
 
 /**
  * PATCH /api/notifications/read-all
  */
-export const markAllAsRead = async (req: Request, res: Response) => {
+export const markAllAsRead = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     const userId = getUserId(req);
     const { isHQAdmin, branchId } = await getBranchScope(req);
@@ -201,24 +203,27 @@ export const markAllAsRead = async (req: Request, res: Response) => {
       updatedCount: result.count,
     });
   } catch (error) {
-    return res.status(400).json({
-      message:
-        error instanceof Error
-          ? error.message
-          : "Failed to update notifications.",
-    });
+    return next(error);
   }
 };
 
 /**
  * PATCH /api/notifications/:id/read
  */
-export const markAsRead = async (req: Request, res: Response) => {
+export const markAsRead = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
+    const { isHQAdmin, branchId } = await getBranchScope(req);
+
     const result = await notificationService.markNotificationAsRead(
       getParam(req.params.id),
       getUserId(req),
       req.organizationId!,
+      branchId,
+      isHQAdmin,
     );
 
     return res.status(200).json({
@@ -226,33 +231,31 @@ export const markAsRead = async (req: Request, res: Response) => {
       notification: result,
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to update notification.";
-
-    return res.status(message === "Notification not found." ? 404 : 400).json({
-      message,
-    });
+    return next(error);
   }
 };
 
 /**
  * DELETE /api/notifications/:id
  */
-export const removeNotification = async (req: Request, res: Response) => {
+export const removeNotification = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
+    const { isHQAdmin, branchId } = await getBranchScope(req);
+
     const result = await notificationService.deleteNotification(
       getParam(req.params.id),
       getUserId(req),
       req.organizationId!,
+      branchId,
+      isHQAdmin,
     );
 
     return res.status(200).json(result);
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to delete notification.";
-
-    return res.status(message === "Notification not found." ? 404 : 400).json({
-      message,
-    });
+    return next(error);
   }
 };

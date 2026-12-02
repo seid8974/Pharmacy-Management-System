@@ -9,15 +9,26 @@ import * as stockAdjustmentController from "../controllers/stockAdjustment.contr
 const router = Router();
 
 router.use(authenticate);
-router.use(requirePermissions("MANAGE_INVENTORY"));
 
 // Create an adjustment
-router.post("/", stockAdjustmentController.createStockAdjustment);
+router.post(
+  "/",
+  requirePermissions("MANAGE_INVENTORY"),
+  stockAdjustmentController.createStockAdjustment,
+);
 
 // List adjustments
-router.get("/", stockAdjustmentController.getAllStockAdjustments);
+router.get(
+  "/",
+  requirePermissions("VIEW_INVENTORY"),
+  stockAdjustmentController.getAllStockAdjustments,
+);
 
 // Get one adjustment
-router.get("/:id", stockAdjustmentController.getStockAdjustmentById);
+router.get(
+  "/:id",
+  requirePermissions("VIEW_INVENTORY"),
+  stockAdjustmentController.getStockAdjustmentById,
+);
 
 export default router;

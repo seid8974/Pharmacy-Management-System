@@ -8,18 +8,26 @@ import { requirePermissions } from "../middlewares/permission.middleware";
 const router = Router();
 
 router.use(authenticate);
-router.use(requirePermissions("MANAGE_INVENTORY"));
 
 // List stock movement history
-router.get("/", stockMovementController.getAllStockMovements);
+router.get(
+  "/",
+  requirePermissions("VIEW_INVENTORY"),
+  stockMovementController.getAllStockMovements,
+);
 
 // History for a specific medicine
 router.get(
   "/medicine/:medicineId",
+  requirePermissions("VIEW_INVENTORY"),
   stockMovementController.getStockMovementsByMedicine,
 );
 
 // Get one stock movement
-router.get("/:id", stockMovementController.getStockMovementById);
+router.get(
+  "/:id",
+  requirePermissions("VIEW_INVENTORY"),
+  stockMovementController.getStockMovementById,
+);
 
 export default router;

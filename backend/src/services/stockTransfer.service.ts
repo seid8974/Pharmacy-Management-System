@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { randomUUID } from "crypto";
 import prisma from "../config/prisma";
 import type {
@@ -5,19 +6,30 @@ import type {
   StockTransferQueryInput,
   RejectStockTransferInput,
 } from "../schemas/stockTransfer.schema";
+import {
+  enqueueAuditOutbox,
+  type AuditOutboxEvent,
+} from "./audit-outbox.service";
 
-// Get user's branch and role information
+// Get the user's branch and roles within the active organization
 async function getUserAccess(userId: string, corporationId: string) {
-  const user = await prisma.user.findFirst({
+  const membership = await prisma.member.findUnique({
     where: {
-      id: userId,
-      corporationId,
+      organizationId_userId: {
+        organizationId: corporationId,
+        userId,
+      },
     },
-    select: {
-      branchId: true,
-      userRoles: {
-        include: {
-          role: {
+    include: {
+      memberRoles: {
+        where: {
+          roleDefinition: {
+            organizationId: corporationId,
+          },
+        },
+        select: {
+          role: true,
+          roleDefinition: {
             select: { name: true },
           },
         },
@@ -25,17 +37,18 @@ async function getUserAccess(userId: string, corporationId: string) {
     },
   });
 
-  if (!user) {
-    throw new Error("User not found in this corporation.");
+  if (!membership) {
+    throw new Error("You are not a member of this organization.");
   }
 
-  const isHQAdmin = user.userRoles.some(
-    (userRole) => userRole.role.name === "HQ_ADMIN",
-  );
+  const assignedRoles = new Set([
+    membership.role,
+    ...membership.memberRoles.map((item) => item.roleDefinition.name),
+  ]);
 
   return {
-    isHQAdmin,
-    branchId: user.branchId,
+    isHQAdmin: assignedRoles.has("HQ_ADMIN"),
+    branchId: membership.branchId,
   };
 }
 
@@ -59,7 +72,7 @@ async function checkBranchAccess(
 
   const access = await getUserAccess(userId, corporationId);
 
-  if (!access.isHQAdmin && access.branchId !== branchId) {
+  if (!access.isHQAdmin && (!access.branchId || access.branchId !== branchId)) {
     throw new Error("You do not have access to this branch.");
   }
 
@@ -124,6 +137,7 @@ export const createStockTransfer = async (
   data: CreateStockTransferInput,
   corporationId: string,
   userId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
   if (data.fromBranchId === data.toBranchId) {
     throw new Error("Source and destination branches must be different.");
@@ -205,7 +219,7 @@ export const createStockTransfer = async (
       })),
     });
 
-    return tx.stockTransfer.findFirstOrThrow({
+    const createdTransfer = await tx.stockTransfer.findFirstOrThrow({
       where: {
         id: transfer.id,
         corporationId,
@@ -224,6 +238,15 @@ export const createStockTransfer = async (
         },
       },
     });
+
+    await enqueueAuditOutbox(
+      auditEvent,
+      tx,
+      createdTransfer.id,
+      createdTransfer.fromBranchId,
+    );
+
+    return createdTransfer;
   });
 };
 
@@ -239,7 +262,7 @@ export const getAllStockTransfers = async (
     await checkBranchAccess(userId, corporationId, data.branchId);
   }
 
-  const conditions: any[] = [{ corporationId }];
+  const conditions: Prisma.StockTransferWhereInput[] = [{ corporationId }];
 
   if (data.status) {
     conditions.push({ status: data.status });
@@ -322,6 +345,7 @@ export const approveStockTransfer = async (
   id: string,
   corporationId: string,
   userId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
   const transfer = await findTransfer(id, corporationId);
 
@@ -331,23 +355,48 @@ export const approveStockTransfer = async (
 
   await checkBranchAccess(userId, corporationId, transfer.fromBranchId);
 
-  const result = await prisma.stockTransfer.updateMany({
-    where: {
-      id,
-      corporationId,
-      status: "REQUESTED",
-    },
-    data: {
-      status: "APPROVED",
-      approvedAt: new Date(),
-    },
+  return prisma.$transaction(async (tx) => {
+    const result = await tx.stockTransfer.updateMany({
+      where: {
+        id,
+        corporationId,
+        fromBranchId: transfer.fromBranchId,
+        toBranchId: transfer.toBranchId,
+        status: "REQUESTED",
+      },
+      data: {
+        status: "APPROVED",
+        approvedAt: new Date(),
+      },
+    });
+
+    if (result.count !== 1) {
+      throw new Error("Transfer is no longer in the requested status.");
+    }
+
+    const approvedTransfer = await tx.stockTransfer.findFirstOrThrow({
+      where: {
+        id,
+        corporationId,
+        fromBranchId: transfer.fromBranchId,
+        toBranchId: transfer.toBranchId,
+      },
+      include: {
+        fromBranch: true,
+        toBranch: true,
+        items: true,
+      },
+    });
+
+    await enqueueAuditOutbox(
+      auditEvent,
+      tx,
+      approvedTransfer.id,
+      approvedTransfer.fromBranchId,
+    );
+
+    return approvedTransfer;
   });
-
-  if (result.count !== 1) {
-    throw new Error("Transfer is no longer in the requested status.");
-  }
-
-  return findTransfer(id, corporationId);
 };
 
 // 5. Dispatch a transfer
@@ -355,6 +404,7 @@ export const dispatchStockTransfer = async (
   id: string,
   corporationId: string,
   userId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
   return prisma.$transaction(async (tx) => {
     const transfer = await tx.stockTransfer.findFirst({
@@ -445,7 +495,7 @@ export const dispatchStockTransfer = async (
       });
     }
 
-    return tx.stockTransfer.findFirstOrThrow({
+    const dispatchedTransfer = await tx.stockTransfer.findFirstOrThrow({
       where: {
         id: transfer.id,
         corporationId,
@@ -458,6 +508,15 @@ export const dispatchStockTransfer = async (
         items: true,
       },
     });
+
+    await enqueueAuditOutbox(
+      auditEvent,
+      tx,
+      dispatchedTransfer.id,
+      dispatchedTransfer.fromBranchId,
+    );
+
+    return dispatchedTransfer;
   });
 };
 
@@ -466,6 +525,7 @@ export const receiveStockTransfer = async (
   id: string,
   corporationId: string,
   userId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
   return prisma.$transaction(async (tx) => {
     const transfer = await tx.stockTransfer.findFirst({
@@ -578,6 +638,7 @@ export const receiveStockTransfer = async (
           where: {
             branchId: transfer.toBranchId,
             medicineId: item.medicineId,
+            corporationId,
           },
         });
 
@@ -626,7 +687,7 @@ export const receiveStockTransfer = async (
       }
     }
 
-    return tx.stockTransfer.findFirstOrThrow({
+    const receivedTransfer = await tx.stockTransfer.findFirstOrThrow({
       where: {
         id: transfer.id,
         corporationId,
@@ -645,6 +706,15 @@ export const receiveStockTransfer = async (
         },
       },
     });
+
+    await enqueueAuditOutbox(
+      auditEvent,
+      tx,
+      receivedTransfer.id,
+      receivedTransfer.toBranchId,
+    );
+
+    return receivedTransfer;
   });
 };
 
@@ -654,6 +724,7 @@ export const rejectStockTransfer = async (
   data: RejectStockTransferInput,
   corporationId: string,
   userId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
   const transfer = await findTransfer(id, corporationId);
 
@@ -663,23 +734,48 @@ export const rejectStockTransfer = async (
 
   await checkBranchAccess(userId, corporationId, transfer.fromBranchId);
 
-  const result = await prisma.stockTransfer.updateMany({
-    where: {
-      id,
-      corporationId,
-      status: "REQUESTED",
-    },
-    data: {
-      status: "REJECTED",
-      notes: data.notes,
-    },
+  return prisma.$transaction(async (tx) => {
+    const result = await tx.stockTransfer.updateMany({
+      where: {
+        id,
+        corporationId,
+        fromBranchId: transfer.fromBranchId,
+        toBranchId: transfer.toBranchId,
+        status: "REQUESTED",
+      },
+      data: {
+        status: "REJECTED",
+        notes: data.notes,
+      },
+    });
+
+    if (result.count !== 1) {
+      throw new Error("Only requested transfers can be rejected.");
+    }
+
+    const rejectedTransfer = await tx.stockTransfer.findFirstOrThrow({
+      where: {
+        id,
+        corporationId,
+        fromBranchId: transfer.fromBranchId,
+        toBranchId: transfer.toBranchId,
+      },
+      include: {
+        fromBranch: true,
+        toBranch: true,
+        items: true,
+      },
+    });
+
+    await enqueueAuditOutbox(
+      auditEvent,
+      tx,
+      rejectedTransfer.id,
+      rejectedTransfer.fromBranchId,
+    );
+
+    return rejectedTransfer;
   });
-
-  if (result.count !== 1) {
-    throw new Error("Only requested transfers can be rejected.");
-  }
-
-  return findTransfer(id, corporationId);
 };
 
 // 8. Cancel a transfer
@@ -687,6 +783,7 @@ export const cancelStockTransfer = async (
   id: string,
   corporationId: string,
   userId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
   const transfer = await findTransfer(id, corporationId);
 
@@ -696,22 +793,47 @@ export const cancelStockTransfer = async (
 
   await checkBranchAccess(userId, corporationId, transfer.fromBranchId);
 
-  const result = await prisma.stockTransfer.updateMany({
-    where: {
-      id,
-      corporationId,
-      status: {
-        in: ["REQUESTED", "APPROVED"],
+  return prisma.$transaction(async (tx) => {
+    const result = await tx.stockTransfer.updateMany({
+      where: {
+        id,
+        corporationId,
+        fromBranchId: transfer.fromBranchId,
+        toBranchId: transfer.toBranchId,
+        status: {
+          in: ["REQUESTED", "APPROVED"],
+        },
       },
-    },
-    data: {
-      status: "CANCELLED",
-    },
+      data: {
+        status: "CANCELLED",
+      },
+    });
+
+    if (result.count !== 1) {
+      throw new Error("Only requested or approved transfers can be cancelled.");
+    }
+
+    const cancelledTransfer = await tx.stockTransfer.findFirstOrThrow({
+      where: {
+        id,
+        corporationId,
+        fromBranchId: transfer.fromBranchId,
+        toBranchId: transfer.toBranchId,
+      },
+      include: {
+        fromBranch: true,
+        toBranch: true,
+        items: true,
+      },
+    });
+
+    await enqueueAuditOutbox(
+      auditEvent,
+      tx,
+      cancelledTransfer.id,
+      cancelledTransfer.fromBranchId,
+    );
+
+    return cancelledTransfer;
   });
-
-  if (result.count !== 1) {
-    throw new Error("Only requested or approved transfers can be cancelled.");
-  }
-
-  return findTransfer(id, corporationId);
 };

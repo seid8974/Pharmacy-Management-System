@@ -6,7 +6,7 @@ import {
 } from "../schemas/branch.schema";
 import * as branchService from "../services/branch.service";
 
-import { recordAudit } from "../lib/audit";
+import { createAuditEvent } from "../lib/audit";
 import prisma from "../config/prisma";
 
 const isHQAdmin = async (req: Request): Promise<boolean> => {
@@ -70,17 +70,17 @@ export const createBranch = async (
       });
     }
 
+    const auditEvent = createAuditEvent(req, {
+      action: "CREATE",
+      entity: "BRANCH",
+      description: "Created a branch",
+    });
+
     const branch = await branchService.createBranch(
       req.organizationId!,
       parsed.data,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "CREATE",
-      entity: "BRANCH",
-      entityId: branch.id,
-      description: `Created branch: ${branch.id}`,
-    });
 
     return res.status(201).json({
       message: "Branch created successfully",
@@ -188,18 +188,19 @@ export const updateBranch = async (
       });
     }
 
+    const auditEvent = createAuditEvent(req, {
+      action: "UPDATE",
+      entity: "BRANCH",
+      entityId: req.params.id as string,
+      description: "Updated a branch",
+    });
+
     const branch = await branchService.updateBranch(
       req.organizationId!,
       req.params.id as string,
       parsed.data,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "UPDATE",
-      entity: "BRANCH",
-      entityId: branch.id,
-      description: `Updated branch: ${branch.id}`,
-    });
 
     return res.status(200).json({
       message: "Branch updated successfully",
@@ -235,20 +236,19 @@ export const updateBranchStatus = async (
       });
     }
 
+    const auditEvent = createAuditEvent(req, {
+      action: parsed.data.isActive ? "ACTIVATE" : "DEACTIVATE",
+      entity: "BRANCH",
+      entityId: req.params.id as string,
+      description: "Changed branch status",
+    });
+
     const branch = await branchService.updateBranchStatus(
       req.organizationId!,
       req.params.id as string,
       parsed.data.isActive,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: parsed.data.isActive ? "ACTIVATE" : "DEACTIVATE",
-      entity: "BRANCH",
-      entityId: branch.id,
-      description: `Branch ${branch.id} status changed to ${
-        parsed.data.isActive ? "active" : "inactive"
-      }`,
-    });
 
     return res.status(200).json({
       message: "Branch status updated successfully",

@@ -27,14 +27,25 @@ export const authenticate = async (
       });
     }
 
-    // Prefer the Organization selected in the Better Auth session.
-    // Fall back to the legacy corporationId during this transition.
-    const organizationId =
-      session.session.activeOrganizationId || session.user.corporationId;
+    const organizationId = session.session.activeOrganizationId;
 
     if (!organizationId) {
       return res.status(403).json({
         message: "No active organization is selected.",
+      });
+    }
+
+    const corporation = await prisma.corporation.findFirst({
+      where: {
+        id: organizationId,
+        isActive: true,
+      },
+      select: { id: true },
+    });
+
+    if (!corporation) {
+      return res.status(403).json({
+        message: "The active organization is unavailable.",
       });
     }
 

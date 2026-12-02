@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import prisma from "../config/prisma";
 import { createPaymentSchema } from "../schemas/payment.schema";
 import * as paymentService from "../services/payment.service";
-import { recordAudit } from "../lib/audit";
+import { createAuditEvent } from "../lib/audit";
 
 // Check all assigned organization roles.
 const isHQAdmin = async (req: Request): Promise<boolean> => {
@@ -78,24 +78,23 @@ export const addPayment = async (
       });
     }
 
+    const auditEvent = createAuditEvent(req, {
+      action: "CREATE",
+      entity: "SALE_PAYMENT",
+      description: "Recorded a sale payment",
+      metadata: {
+        saleId: req.params.saleId as string,
+        method: parsed.data.method,
+      },
+    });
+
     const payment = await paymentService.addPayment(
       req.params.saleId as string,
       req.organizationId!,
       parsed.data,
       branchScope,
+      auditEvent,
     );
-
-    await recordAudit(req, {
-      action: "CREATE",
-      entity: "SALE_PAYMENT",
-      entityId: payment.id,
-      description: `Recorded payment for sale ${req.params.saleId}`,
-      metadata: {
-        saleId: req.params.saleId,
-        amount: String(payment.amount),
-        method: payment.method,
-      },
-    });
 
     return res.status(201).json({
       message: "Payment recorded successfully.",

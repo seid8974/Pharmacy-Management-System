@@ -1,7 +1,10 @@
 import { Prisma } from "@prisma/client";
 import prisma from "../config/prisma";
 
+type AuditClient = Pick<Prisma.TransactionClient, "auditLog">;
+
 export type CreateAuditLogInput = {
+  id: string;
   action: string;
   entity: string;
   entityId?: string;
@@ -14,12 +17,17 @@ export type CreateAuditLogInput = {
 };
 
 /**
- * Internal helper: call this from other services/controllers
- * whenever an important operation succeeds.
+ * The stable ID makes retries safe when the database commits but the client
+ * loses the acknowledgement.
  */
-export const createAuditLog = async (data: CreateAuditLogInput) => {
-  return prisma.auditLog.create({
-    data: {
+export const createAuditLog = async (
+  data: CreateAuditLogInput,
+  client: AuditClient = prisma,
+) => {
+  return client.auditLog.upsert({
+    where: { id: data.id },
+    create: {
+      id: data.id,
       action: data.action,
       entity: data.entity,
       entityId: data.entityId ?? null,
@@ -32,6 +40,7 @@ export const createAuditLog = async (data: CreateAuditLogInput) => {
       ipAddress: data.ipAddress ?? null,
       userAgent: data.userAgent ?? null,
     },
+    update: {},
   });
 };
 
@@ -82,7 +91,6 @@ export const getAuditLogs = async (
           select: {
             id: true,
             name: true,
-            email: true,
           },
         },
       },
@@ -122,7 +130,6 @@ export const getAuditLogById = async (
         select: {
           id: true,
           name: true,
-          email: true,
         },
       },
     },

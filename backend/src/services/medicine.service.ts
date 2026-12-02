@@ -1,12 +1,21 @@
+import type { Prisma } from "@prisma/client";
 import prisma from "../config/prisma";
 import {
   CreateMedicineInput,
   UpdateMedicineInput,
 } from "../schemas/medicine.schema";
+import {
+  enqueueAuditOutbox,
+  type AuditOutboxEvent,
+} from "./audit-outbox.service";
 
 // Helper: verify category belongs to the corporation
-const validateCategory = async (categoryId: string, corporationId: string) => {
-  const category = await prisma.medicineCategory.findFirst({
+const validateCategory = async (
+  db: Pick<Prisma.TransactionClient, "medicineCategory">,
+  categoryId: string,
+  corporationId: string,
+) => {
+  const category = await db.medicineCategory.findFirst({
     where: {
       id: categoryId,
       corporationId,
@@ -19,8 +28,12 @@ const validateCategory = async (categoryId: string, corporationId: string) => {
 };
 
 // Helper: verify tax rate belongs to the corporation
-const validateTaxRate = async (taxRateId: string, corporationId: string) => {
-  const taxRate = await prisma.taxRate.findFirst({
+const validateTaxRate = async (
+  db: Pick<Prisma.TransactionClient, "taxRate">,
+  taxRateId: string,
+  corporationId: string,
+) => {
+  const taxRate = await db.taxRate.findFirst({
     where: {
       id: taxRateId,
       corporationId,
@@ -36,58 +49,65 @@ const validateTaxRate = async (taxRateId: string, corporationId: string) => {
 export const createMedicine = async (
   data: CreateMedicineInput,
   corporationId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  await validateCategory(data.categoryId, corporationId);
+  return prisma.$transaction(async (tx) => {
+    await validateCategory(tx, data.categoryId, corporationId);
 
-  if (data.taxRateId) {
-    await validateTaxRate(data.taxRateId, corporationId);
-  }
+    if (data.taxRateId) {
+      await validateTaxRate(tx, data.taxRateId, corporationId);
+    }
 
-  return await prisma.medicine.create({
-    data: {
-      sku: data.sku,
-      genericName: data.genericName,
-      brandName: data.brandName,
-      strength: data.strength,
-      dosageForm: data.dosageForm,
-      price: data.price,
+    const medicine = await tx.medicine.create({
+      data: {
+        sku: data.sku,
+        genericName: data.genericName,
+        brandName: data.brandName,
+        strength: data.strength,
+        dosageForm: data.dosageForm,
+        price: data.price,
 
-      corporationId,
-      categoryId: data.categoryId,
+        corporationId,
+        categoryId: data.categoryId,
 
-      ...(data.barcode !== undefined && {
-        barcode: data.barcode,
-      }),
+        ...(data.barcode !== undefined && {
+          barcode: data.barcode,
+        }),
 
-      ...(data.manufacturer !== undefined && {
-        manufacturer: data.manufacturer,
-      }),
-      ...(data.description !== undefined && {
-        description: data.description,
-      }),
-      ...(data.costPrice !== undefined && {
-        costPrice: data.costPrice,
-      }),
-      ...(data.packSize !== undefined && {
-        packSize: data.packSize,
-      }),
-      ...(data.storageConditions !== undefined && {
-        storageConditions: data.storageConditions,
-      }),
-      ...(data.prescriptionRequired !== undefined && {
-        prescriptionRequired: data.prescriptionRequired,
-      }),
-      ...(data.isActive !== undefined && {
-        isActive: data.isActive,
-      }),
-      ...(data.taxRateId !== undefined && {
-        taxRateId: data.taxRateId,
-      }),
-    },
-    include: {
-      category: true,
-      taxRate: true,
-    },
+        ...(data.manufacturer !== undefined && {
+          manufacturer: data.manufacturer,
+        }),
+        ...(data.description !== undefined && {
+          description: data.description,
+        }),
+        ...(data.costPrice !== undefined && {
+          costPrice: data.costPrice,
+        }),
+        ...(data.packSize !== undefined && {
+          packSize: data.packSize,
+        }),
+        ...(data.storageConditions !== undefined && {
+          storageConditions: data.storageConditions,
+        }),
+        ...(data.prescriptionRequired !== undefined && {
+          prescriptionRequired: data.prescriptionRequired,
+        }),
+        ...(data.isActive !== undefined && {
+          isActive: data.isActive,
+        }),
+        ...(data.taxRateId !== undefined && {
+          taxRateId: data.taxRateId,
+        }),
+      },
+      include: {
+        category: true,
+        taxRate: true,
+      },
+    });
+
+    await enqueueAuditOutbox(auditEvent, tx, medicine.id);
+
+    return medicine;
   });
 };
 
@@ -126,95 +146,100 @@ export const updateMedicine = async (
   id: string,
   data: UpdateMedicineInput,
   corporationId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  const existingMedicine = await prisma.medicine.findFirst({
-    where: {
-      id,
-      corporationId,
-    },
-  });
+  return prisma.$transaction(async (tx) => {
+    const existingMedicine = await tx.medicine.findFirst({
+      where: {
+        id,
+        corporationId,
+      },
+    });
 
-  if (!existingMedicine) {
-    throw new Error("Medicine not found in your corporation");
-  }
+    if (!existingMedicine) {
+      throw new Error("Medicine not found in your corporation");
+    }
 
-  // Validate category and tax rate if provided
-  if (data.categoryId !== undefined) {
-    await validateCategory(data.categoryId, corporationId);
-  }
+    if (data.categoryId !== undefined) {
+      await validateCategory(tx, data.categoryId, corporationId);
+    }
 
-  //   Validate tax rate if provided
-  if (data.taxRateId) {
-    await validateTaxRate(data.taxRateId, corporationId);
-  }
+    if (data.taxRateId) {
+      await validateTaxRate(tx, data.taxRateId, corporationId);
+    }
 
-  const result = await prisma.medicine.updateMany({
-    where: {
-      id,
-      corporationId,
-    },
-    data: {
-      ...(data.sku !== undefined && {
-        sku: data.sku,
-      }),
-      ...(data.barcode !== undefined && {
-        barcode: data.barcode,
-      }),
-      ...(data.genericName !== undefined && {
-        genericName: data.genericName,
-      }),
-      ...(data.brandName !== undefined && {
-        brandName: data.brandName,
-      }),
-      ...(data.strength !== undefined && {
-        strength: data.strength,
-      }),
-      ...(data.dosageForm !== undefined && {
-        dosageForm: data.dosageForm,
-      }),
-      ...(data.manufacturer !== undefined && {
-        manufacturer: data.manufacturer,
-      }),
-      ...(data.description !== undefined && {
-        description: data.description,
-      }),
-      ...(data.price !== undefined && {
-        price: data.price,
-      }),
-      ...(data.costPrice !== undefined && {
-        costPrice: data.costPrice,
-      }),
-      ...(data.packSize !== undefined && {
-        packSize: data.packSize,
-      }),
-      ...(data.storageConditions !== undefined && {
-        storageConditions: data.storageConditions,
-      }),
-      ...(data.prescriptionRequired !== undefined && {
-        prescriptionRequired: data.prescriptionRequired,
-      }),
-      ...(data.isActive !== undefined && {
-        isActive: data.isActive,
-      }),
-      ...(data.categoryId !== undefined && {
-        categoryId: data.categoryId,
-      }),
-      ...(data.taxRateId !== undefined && {
-        taxRateId: data.taxRateId,
-      }),
-    },
-  });
+    const result = await tx.medicine.updateMany({
+      where: {
+        id,
+        corporationId,
+      },
+      data: {
+        ...(data.sku !== undefined && {
+          sku: data.sku,
+        }),
+        ...(data.barcode !== undefined && {
+          barcode: data.barcode,
+        }),
+        ...(data.genericName !== undefined && {
+          genericName: data.genericName,
+        }),
+        ...(data.brandName !== undefined && {
+          brandName: data.brandName,
+        }),
+        ...(data.strength !== undefined && {
+          strength: data.strength,
+        }),
+        ...(data.dosageForm !== undefined && {
+          dosageForm: data.dosageForm,
+        }),
+        ...(data.manufacturer !== undefined && {
+          manufacturer: data.manufacturer,
+        }),
+        ...(data.description !== undefined && {
+          description: data.description,
+        }),
+        ...(data.price !== undefined && {
+          price: data.price,
+        }),
+        ...(data.costPrice !== undefined && {
+          costPrice: data.costPrice,
+        }),
+        ...(data.packSize !== undefined && {
+          packSize: data.packSize,
+        }),
+        ...(data.storageConditions !== undefined && {
+          storageConditions: data.storageConditions,
+        }),
+        ...(data.prescriptionRequired !== undefined && {
+          prescriptionRequired: data.prescriptionRequired,
+        }),
+        ...(data.isActive !== undefined && {
+          isActive: data.isActive,
+        }),
+        ...(data.categoryId !== undefined && {
+          categoryId: data.categoryId,
+        }),
+        ...(data.taxRateId !== undefined && {
+          taxRateId: data.taxRateId,
+        }),
+      },
+    });
 
-  if (result.count === 0) {
-    throw new Error("Medicine not found in your corporation");
-  }
+    if (result.count === 0) {
+      throw new Error("Medicine not found in your corporation");
+    }
 
-  return await prisma.medicine.findFirstOrThrow({
-    where: { id, corporationId },
-    include: {
-      category: true,
-      taxRate: true,
-    },
+    const updatedMedicine = await tx.medicine.findFirstOrThrow({
+      where: { id, corporationId },
+      include: {
+        category: true,
+        taxRate: true,
+      },
+    });
+
+    await enqueueAuditOutbox(auditEvent, tx, updatedMedicine.id);
+
+    return updatedMedicine;
   });
 };
 
@@ -222,25 +247,32 @@ export const updateMedicine = async (
 export const deleteMedicine = async (
   id: string,
   corporationId: string,
+  auditEvent: AuditOutboxEvent,
 ) => {
-  const result = await prisma.medicine.updateMany({
-    where: {
-      id,
-      corporationId,
-    },
-    data: {
-      isActive: false,
-    },
-  });
+  return prisma.$transaction(async (tx) => {
+    const result = await tx.medicine.updateMany({
+      where: {
+        id,
+        corporationId,
+      },
+      data: {
+        isActive: false,
+      },
+    });
 
-  if (result.count === 0) {
-    throw new Error("Medicine not found in your corporation");
-  }
+    if (result.count === 0) {
+      throw new Error("Medicine not found in your corporation");
+    }
 
-  return prisma.medicine.findFirstOrThrow({
-    where: {
-      id,
-      corporationId,
-    },
+    const deletedMedicine = await tx.medicine.findFirstOrThrow({
+      where: {
+        id,
+        corporationId,
+      },
+    });
+
+    await enqueueAuditOutbox(auditEvent, tx, deletedMedicine.id);
+
+    return deletedMedicine;
   });
 };
