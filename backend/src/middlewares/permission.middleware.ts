@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
-import prisma from "../config/prisma";
+import { getEffectiveMembershipPermissions } from "../services/effective-permissions.service";
 
 export const requirePermissions = (...requiredPermissions: string[]) => {
   return async (req: Request, res: Response, next: NextFunction) => {
@@ -13,68 +13,20 @@ export const requirePermissions = (...requiredPermissions: string[]) => {
         });
       }
 
-      const membership = await prisma.member.findUnique({
-        where: {
-          organizationId_userId: {
-            organizationId,
-            userId,
-          },
-        },
-        include: {
-          memberRoles: {
-            where: {
-              roleDefinition: { organizationId },
-            },
-            select: {
-              roleDefinitionId: true,
-            },
-          },
-        },
-      });
-
-      if (!membership) {
+      const effective = await getEffectiveMembershipPermissions(organizationId, userId);
+      if (!effective) {
         return res.status(403).json({
           message: "You are not a member of this organization.",
         });
       }
 
-      const primaryRole = await prisma.organizationRoleDefinition.findFirst({
-        where: {
-          organizationId,
-          name: membership.role,
-        },
-        select: { id: true },
-      });
-
-      const roleDefinitionIds = [
-        ...new Set([
-          ...(primaryRole ? [primaryRole.id] : []),
-          ...membership.memberRoles.map(
-            (item) => item.roleDefinitionId,
-          ),
-        ]),
-      ];
-
-      if (roleDefinitionIds.length === 0) {
+      if (!effective.hasValidRoles) {
         return res.status(403).json({
           message: "No valid roles are assigned to this membership.",
         });
       }
 
-      const permissions = await prisma.organizationRole.findMany({
-        where: {
-          organizationId,
-          roleDefinitionId: { in: roleDefinitionIds },
-          roleDefinition: { organizationId },
-        },
-        select: {
-          permission: true,
-        },
-      });
-
-      const assignedPermissions = new Set(
-        permissions.map((item) => item.permission),
-      );
+      const assignedPermissions = new Set(effective.permissions);
 
       const missingPermissions = requiredPermissions.filter(
         (permission) => !assignedPermissions.has(permission),

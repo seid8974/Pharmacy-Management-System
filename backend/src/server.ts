@@ -36,6 +36,7 @@ import saleReturnRoutes from "./routes/sale-return.routes";
 import notificationRoutes from "./routes/notification.routes";
 import auditLogRoutes from "./routes/audit-log.routes";
 import reportRoutes from "./routes/report.routes";
+import membershipPermissionRoutes from "./routes/membership-permission.routes";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -43,7 +44,7 @@ const PORT = process.env.PORT || 5000;
 // CORS Configuration
 app.use(
   cors({
-    origin: process.env.BASE_URL || "http://localhost:5173",
+    origin: process.env.BASE_URL || "http://localhost:5174",
     credentials: true,
   }),
 );
@@ -78,6 +79,7 @@ app.use("/api/tax-rates", taxRateRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/audit-logs", auditLogRoutes);
 app.use("/api/reports", reportRoutes);
+app.use("/api", membershipPermissionRoutes);
 
 // test route
 app.get("/", (req, res) => {
